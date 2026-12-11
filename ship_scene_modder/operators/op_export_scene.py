@@ -23,7 +23,13 @@ from ..paths import PROTECTED_ARCHIVES, game_archive, mods_folder
 from ..properties import is_full_scene, is_static_import
 from ..paths import output_archive as chosen_output_archive
 from ..core.skeleton_parser import parse_object_skeleton
-from .op_export_character import NewTextures, character_modifications, material_image
+from .op_export_character import (
+    NewTextures,
+    character_modifications,
+    is_new_material,
+    material_image,
+    new_texture_path,
+)
 from ..core.tex_codec import encode_rgba32_resource
 from .op_paint import image_rgba, painted_texture_modifications
 
@@ -246,7 +252,7 @@ def _image_rgba_bytes(image, flip_green):
     return width, height, rgba
 
 
-def _normal_map_modifications(context, scene, collection_name=None):
+def _normal_map_modifications(context, scene, collection_name=None, resource_folder="scenes/nonmq"):
     collection_name = collection_name or f"{scene}_Visual"
     collection = bpy.data.collections.get(collection_name)
     if collection is None:
@@ -263,6 +269,12 @@ def _normal_map_modifications(context, scene, collection_name=None):
             if image is None:
                 continue
             diffuse_path = material.get("ship_texture_path")
+            if not diffuse_path and is_new_material(material):
+                # A brand-new material: its image is exported as shipTex_<hash>, and the
+                # engine finds the normal map next to it as shipTex_<hash>_nrm.
+                diffuse = material_image(material)
+                if diffuse is not None and diffuse != image:
+                    diffuse_path = new_texture_path(f"{resource_folder}/{scene}", diffuse)
             if not diffuse_path:
                 raise ValueError(
                     f"Material {material.name!r} has a normal image but no paired "
@@ -437,7 +449,9 @@ class SHIP_SCENEMODDER_OT_export_scene(Operator):
                     report_lines.extend(texture_lines)
 
                 if settings.export_normal_maps:
-                    normal_maps = _normal_map_modifications(context, scene, visual_collection_name)
+                    normal_maps = _normal_map_modifications(
+                        context, scene, visual_collection_name, resource_folder
+                    )
                     modifications.update(normal_maps)
                     report_lines.append(f"{len(normal_maps)} normal maps (need the normal-map engine patch)")
         except (OSError, ValueError, RuntimeError, struct.error, zipfile.BadZipFile) as exc:

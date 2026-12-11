@@ -19,7 +19,7 @@ from ..core.o2r import open_o2r
 from ..core.tex_codec import encode_replacement_texture, write_png_rgba
 from ..paths import game_archive, project_folder, project_subfolder
 from ..properties import is_static_import
-from .op_export_character import material_image
+from .op_export_character import is_new_material, material_image
 from .op_import_scene import _decode_scene_textures, _new_image, _texture_key
 
 
@@ -267,9 +267,21 @@ def normal_map_material(context):
     if obj is None or obj.type != "MESH":
         return None
     material = obj.active_material
-    if material is None or not material.get("ship_texture_path") or not material.use_nodes:
+    if material is None or not material.use_nodes:
         return None
-    return material
+    if material.get("ship_texture_path"):
+        return material
+    if is_new_material(material) and material_image(material) is not None:
+        return material
+    return None
+
+
+def normal_map_label(material):
+    """Short name of the texture a material's normal map belongs to."""
+    if material.get("ship_texture_path"):
+        return _basename(material["ship_texture_path"])
+    image = material_image(material)
+    return image.name if image is not None else material.name
 
 
 class SHIP_SCENEMODDER_OT_add_normal_map(Operator):
@@ -287,11 +299,17 @@ class SHIP_SCENEMODDER_OT_add_normal_map(Operator):
 
     def execute(self, context):
         material = normal_map_material(context)
-        folder = textures_folder(context)
+        new_material = not material.get("ship_texture_path")
+        folder = project_subfolder("images") if new_material else textures_folder(context)
         if folder is None:
             self.report({"ERROR"}, "Save the .blend in a project folder first (New Project)")
             return {"CANCELLED"}
-        texture_path = material["ship_texture_path"]
+        if new_material:
+            # Saved next to the new material's own image, named after it.
+            diffuse_image = material_image(material)
+            texture_path = Path(diffuse_image.name).stem
+        else:
+            texture_path = material["ship_texture_path"]
         tree = material.node_tree
         shader = next((node for node in tree.nodes if node.type == "BSDF_PRINCIPLED"), None)
         if shader is None:
@@ -344,7 +362,7 @@ class SHIP_SCENEMODDER_OT_add_normal_map(Operator):
         context.scene.ship_scene_modder.export_normal_maps = True
 
         notes = []
-        if material.get("ship_uses_vertex_colors", True):
+        if not new_material and material.get("ship_uses_vertex_colors", True):
             notes.append(
                 "this surface has its lighting baked in, so the game won't show the normal map"
             )

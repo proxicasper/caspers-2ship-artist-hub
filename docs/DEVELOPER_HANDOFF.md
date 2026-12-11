@@ -230,6 +230,7 @@ byte-for-byte, and gives untyped faces the type of the nearest original face of 
 | New materials in the game | A new checker image on Human Link's tunic renders untinted; parts drawn afterwards are unaffected. |
 | New materials on scenes | Blender: new images on 94 lit faces of `Z2_CLOCKTOWER` and 1,080 pre-lit faces of `Z2_YOUSEI_IZUMI` export and re-parse with no missing faces and no parser problems. Verified in the game: both render with the correct shading and the surrounding geometry is unaffected. |
 | New materials on rooms and objects | `Z2_CLOCKTOWER` room 0 and `object_market_obj` (West Clock Town): checker on the clock tower base and the bank frames shows in the game by day and by night; no other room's lists are written. |
+| Normal maps on new materials and scenery | Checker on the `Z2_CLOCKTOWER` room 0 clock tower base with an exaggerated `shipTex_<hash>_nrm`, and `_nrm` maps on two Clock Town game textures, all render as lit bumps in the game (OpenGL). |
 | Animation preview | Link idle/run/sword animations pose correctly (renders); NPC normal animations load (Armos, chest-shop owner). 210 of 214 skeletons parse; 504 sampled NPC animations decode. |
 | Collision round trip | `Z2_CLOCKTOWER` collision parses and serialises byte-identically. |
 | Scene edits in the game | Earlier script-based write-backs verified; the extension's scene export path is not yet verified in the game. |
@@ -237,12 +238,11 @@ byte-for-byte, and gives untyped faces the type of the nearest original face of 
 
 ## Known gaps and next steps
 
-1. **Normal maps for new materials.**
-2. **Normal maps on DirectX 11 and Metal need testing on Windows and macOS.** Each shader program decides whether
+1. **Normal maps on DirectX 11 and Metal need testing on Windows and macOS.** Each shader program decides whether
    it takes the extra vertex data (`CCFeaturesUseNormals`: default shader, at least one colour input, and at most 16
    vertex attributes in total); the interpreter asks `GfxRenderingAPI::ShaderUsesNormals(prg)`. There is no Vulkan
    renderer in 2S2H.
-3. **Animation editing and export**: write edited Blender actions back as animation resources.
-4. Skin/curve-limb skeletons, Master Quest scenes, collision water boxes and camera data.
-5. `tests/legacy/` harnesses still expect the sandbox paths they were written in (`/tmp/wb`, `/mnt/user-data/outputs`)
+2. **Animation editing and export**: write edited Blender actions back as animation resources.
+3. Skin/curve-limb skeletons, Master Quest scenes, collision water boxes and camera data.
+4. `tests/legacy/` harnesses still expect the sandbox paths they were written in (`/tmp/wb`, `/mnt/user-data/outputs`)
    and need adapting before they run.

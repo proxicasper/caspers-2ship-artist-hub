@@ -208,7 +208,7 @@ Good to know:
   stacked exactly on top of the day version, so every face is there twice. Change both copies, or the edit only
   shows at one time of day. Rooms that the game keeps several identical versions of (for different days or
   cutscenes) are imported once, and your edits go to every version.
-- New materials can't have normal maps yet.
+- New materials can have normal maps too: select one and click **Add Normal Map** (see [Normal maps](#normal-maps)).
 
 ### Previewing animations
 
@@ -239,7 +239,6 @@ differently from Blender. Editing animations and exporting them to the game is o
 
 What's planned is in the [roadmap](ROADMAP.md).
 
-- Normal maps on brand-new materials.
 - Changing a character's skeleton (adding, removing or moving bones), and editing animations.
 - Characters built from "skin" or "curve" limbs (3 of 214 skeletons, including Epona); they're marked unsupported in
   the list.
@@ -272,7 +271,8 @@ The build looks exactly like stock 2S2H except for your normal maps. The engine 
 **Adding one:** select a part of the model, click on the material you want in the Material panel, then click **Add
 Normal Map** in the sidebar's **Textures** box. A flat `<texture>_nrm.png` appears in the textures folder next to
 the colour texture; paint it (or replace it with one baked in Substance, Blender, etc.) and click **Reload
-Textures**. It can be any size. Export writes it automatically.
+Textures**. It can be any size. Export writes it automatically. On a brand-new material (one you made with **New Image
+Material**), the normal map is saved next to your image in `images/` as `<image name>_nrm.png`.
 
 **Where they show up:** on surfaces the game lights itself: characters, most objects, and much of the scenery (Clock
 Town, for example). Some areas (Woodfall Temple, Snowhead Temple, Great Bay Coast, fairy fountains, ...) have their

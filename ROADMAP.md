@@ -15,6 +15,7 @@ but the order can change. Ideas and help are welcome; see [CONTRIBUTING.md](CONT
 - Texture painting: export textures as PNGs, paint them in any app (any size), reload, export. Verified in the game.
 - Normal maps for any lit mesh (needs the normal-map engine build). Verified in the game with OpenGL; DirectX 11
   (Windows) and Metal (macOS) are implemented and waiting for testers.
+- Normal maps on brand-new materials, and on scenery. Verified in the game.
 - Brand-new materials with your own images on characters, scenes, single rooms and static objects. Verified in the
   game, including day and night versions.
 - Animation preview: play the game's animations on an imported character in Blender.
@@ -25,8 +26,7 @@ but the order can change. Ideas and help are welcome; see [CONTRIBUTING.md](CONT
 
 1. **Animation editing and export.** Edit the game's animations, or make new ones, in Blender and write them back into a
    mod so the game plays the edited versions.
-2. **Normal maps on brand-new materials.**
-3. **Testing on Windows, macOS and Blender 4.2**, including normal maps on DirectX 11 and Metal, and confirming the scene export path in the game.
+2. **Testing on Windows, macOS and Blender 4.2**, including normal maps on DirectX 11 and Metal, and confirming the scene export path in the game.
 
 ## Later
 

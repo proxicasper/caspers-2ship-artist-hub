@@ -10,7 +10,7 @@ from ..core.col_codec import MAX_VERTICES
 from ..operators.op_export_scene import collision_vertex_count
 from ..operators.op_expression import expression_material
 from ..operators.op_import_scene import import_progress
-from ..operators.op_paint import normal_map_material
+from ..operators.op_paint import normal_map_label, normal_map_material
 from ..operators.op_animation import character_armature
 from ..paths import mods_folder, output_archive, preferences, project_folder
 from ..properties import is_full_scene, is_static_import
@@ -190,7 +190,7 @@ class VIEW3D_PT_ship_scene_modder(Panel):
             if material is not None:
                 paint.operator(
                     "ship_scene_modder.add_normal_map",
-                    text=f"Add Normal Map: {material['ship_texture_path'].rsplit('/', 1)[-1]}",
+                    text=f"Add Normal Map: {normal_map_label(material)}",
                     icon="NORMALS_FACE",
                 )
             else:

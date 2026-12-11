@@ -132,6 +132,20 @@ def material_image(material):
     return None
 
 
+def is_new_material(material):
+    """True for a brand-new (non-game) material: it has no imported game texture."""
+    return (
+        material is not None
+        and "ship_uv_mode" not in material
+        and not material.get("ship_texture_path")
+    )
+
+
+def new_texture_path(folder, image):
+    """Resource path a new material's image is exported to (its normal map adds _nrm)."""
+    return f"{folder}/shipTex_{crc64(image.name):016X}"
+
+
 class NewTextures:
     """Images used by new (non-game) materials, each written as its own texture."""
 
@@ -149,7 +163,7 @@ class NewTextures:
         width, height = int(image.size[0]), int(image.size[1])
         if width <= 0 or height <= 0:
             raise ValueError(f"Image {image.name!r} of material {material.name!r} has no pixels")
-        path = f"{self.folder}/shipTex_{crc64(image.name):016X}"
+        path = new_texture_path(self.folder, image)
         self.images[path] = (image, virtual_texture_size(width, height))
         return path, self.images[path][1]
 
