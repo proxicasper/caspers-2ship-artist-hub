@@ -115,10 +115,14 @@ if you don't want to skip ahead in your playthrough.
 
 ### Editing characters
 
-- **Bones can be longer or shorter, but not added or removed.** In Edit Mode you can move any joint (for example,
-  drag the head up for a longer neck, or the hands out for longer arms) and every animation follows the new
-  proportions. Move the mesh along with the bone; the game shows the mesh exactly where it sits in Blender. Don't
-  add, remove, rename or reorder bones: the game's animations rotate bones by their number.
+- **Bones can be longer or shorter.** In Edit Mode you can move any joint (for example, drag the head up for a
+  longer neck, or the hands out for longer arms) and every animation follows the new proportions. Move the mesh
+  along with the bone; the game shows the mesh exactly where it sits in Blender.
+- **Add any helper bones you like.** Control bones, IK targets, a master bone above the root, extra bones for
+  weighting: rig the character however you're used to. They aren't exported. Vertices weighted to a helper follow
+  the nearest game bone above it, and animations are read from where the game bones end up, so helpers that steer
+  them with constraints still work. Keep the game's own bones, though: don't delete or rename them, and keep each
+  one under the same game bone (a helper in between is fine). The game's animations turn bones by their number.
 - **The root bone and the hip height stay put.** The root's position comes from each animation, so it can't move.
   Animations also set how high the hips are, so longer legs push the feet into the ground and shorter legs make them
   float.
@@ -256,7 +260,8 @@ poses can sink slightly into the floor in Blender, because the game handles heig
 
 What's planned is in the [roadmap](ROADMAP.md).
 
-- Adding or removing bones (moving joints works), and adding brand-new animations (you can replace existing ones).
+- New bones that move in the game (helper bones work, but they aren't exported), removing bones, and adding
+  brand-new animations (you can replace existing ones).
 - Characters built from "skin" or "curve" limbs (3 of 214 skeletons, including Epona); they're marked unsupported in
   the list.
 - Vertices blended between bones (each vertex follows one bone).

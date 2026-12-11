@@ -219,6 +219,12 @@ unchanged actions write nothing. Player animations keep their `MNAO` header and 
 face value; normal animations store constant channels once below the static limit and one run per animated channel.
 Non-root bone translation and scale can't be stored and are reported.
 
+Helper bones (`core/bone_helpers.py`): any armature bone not in `ship_bone_names`. Game bones must all exist and keep
+their nearest game ancestor; helpers may sit anywhere, including between game bones or above the root. Vertex groups
+of a helper count toward the nearest game bone above it (root if none), weights summed per game bone. Animation
+loading and sampling use the nearest game ancestor as each bone's parent; sampling reads evaluated `pose_bone.matrix`,
+so constraints driven by helpers are baked in.
+
 ### Collision export (`core/col_codec.py`)
 
 Recomputes normals, distances and bounds, deduplicates vertices, keeps flags and the surface/camera/water tail
@@ -228,7 +234,7 @@ byte-for-byte, and gives untyped faces the type of the nearest original face of 
 
 | Area | Status |
 |---|---|
-| Unit tests | 44 passing. |
+| Unit tests | 45 passing. |
 | Catalog scan of the full base archive | 101 scenes, 298 rooms, 214 characters, 278 objects, 7,358 meshes. |
 | UV round trip | All textured vertex uses exact. |
 | Character writer | All 181 display lists of the five Link objects rebuild and re-parse to identical triangles. |
@@ -244,6 +250,7 @@ byte-for-byte, and gives untyped faces the type of the nearest original face of 
 | Animation preview | Link idle/run/sword animations pose correctly (renders); NPC normal animations load (Armos, chest-shop owner). 210 of 214 skeletons parse; 504 sampled NPC animations decode. |
 | Animation export | Unedited round trips exact for 75 Link and 349 NPC animations; an edited Link action decodes to Blender's pose within 0.02 game units. In the game: a 40° head tilt on Link's idles plays. |
 | Joint edits | Raising Human Link's head joint rewrites only that limb; verified in the game. |
+| Helper bones | Blender: five helpers (master above the root, pivot between head and hat, weighting bones, unparented IK target) export nothing; a master rotation and a constraint-driven head export as root and head rotations only; helper-weighted vertices follow the game bone above. |
 | Collision round trip | `Z2_CLOCKTOWER` collision parses and serialises byte-identically. |
 | Scene edits in the game | Earlier script-based write-backs verified; the extension's scene export path is not yet verified in the game. |
 | Blender 4.2 | Not tested (developed on 5.3). |
@@ -254,8 +261,8 @@ byte-for-byte, and gives untyped faces the type of the nearest original face of 
    it takes the extra vertex data (`CCFeaturesUseNormals`: default shader, at least one colour input, and at most 16
    vertex attributes in total); the interpreter asks `GfxRenderingAPI::ShaderUsesNormals(prg)`. There is no Vulkan
    renderer in 2S2H.
-2. **Adding bones**: helper bones merged on export, then new moving bones (needs an engine change: `PLAYER_LIMB_MAX`
-   and the animation layout are fixed at 21 limbs plus root for Link).
+2. **New moving bones** (needs an engine change: `PLAYER_LIMB_MAX` and the animation layout are fixed at 21 limbs
+   plus root for Link).
 3. Skin/curve-limb skeletons, Master Quest scenes, collision water boxes and camera data.
 4. `tests/legacy/` harnesses still expect the sandbox paths they were written in (`/tmp/wb`, `/mnt/user-data/outputs`)
    and need adapting before they run.

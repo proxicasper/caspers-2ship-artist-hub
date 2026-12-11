@@ -246,7 +246,7 @@ class VIEW3D_PT_ship_scene_modder(Panel):
                 exports,
                 context,
                 "Character export writes the edited parts and animations. Joints can move "
-                "(longer or shorter bones); bones can't be added or removed.",
+                "(longer or shorter bones) and helper bones can be added; keep the game's own bones.",
             )
         elif not full_scene:
             _draw_wrapped_text(

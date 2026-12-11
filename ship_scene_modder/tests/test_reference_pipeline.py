@@ -649,6 +649,28 @@ class ReferencePipelineTests(unittest.TestCase):
             ),
         )
 
+    def test_helper_bones_merge_into_the_game_bone_above(self):
+        from types import SimpleNamespace
+
+        from ship_scene_modder.core.bone_helpers import game_parent_indices, helper_bone_map
+
+        def bone(name, parent=None):
+            return SimpleNamespace(name=name, parent=parent)
+
+        master = bone("master")
+        root = bone("root", master)
+        head = bone("head", root)
+        pivot = bone("pivot", head)
+        hat = bone("hat", pivot)
+        target = bone("ik_target")
+        bones = [master, root, head, pivot, hat, target]
+        names = ["root", "head", "hat"]
+        self.assertEqual(
+            helper_bone_map(bones, names), {"master": 0, "pivot": 1, "ik_target": 0}
+        )
+        by_name = {b.name: b for b in bones}
+        self.assertEqual(game_parent_indices(by_name, names), [None, 0, 1])
+
     def test_euler_solutions_rebuild_the_rotation(self):
         from ship_scene_modder.core.animation_writer import matrix_euler
         from ship_scene_modder.core.tpose_retarget import euler_matrix

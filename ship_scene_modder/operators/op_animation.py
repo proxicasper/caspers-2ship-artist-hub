@@ -34,7 +34,7 @@ from ..core.skeleton_parser import (
     parse_object_skeleton,
 )
 from ..paths import game_archive
-from .op_export_character import check_skeleton_lock
+from .op_export_character import check_skeleton_lock, game_parents
 
 GAME_FPS = 20
 _COORDINATES = Matrix(((1.0, 0.0, 0.0), (0.0, 0.0, -1.0), (0.0, 1.0, 0.0)))
@@ -207,9 +207,9 @@ class SHIP_SCENEMODDER_OT_load_animation(Operator):
         bones = [armature.pose.bones[name] for name in names]
         local = [bone.bone.matrix_local for bone in bones]
         local_inverse = [matrix.inverted() for matrix in local]
-        parent = [
-            names.index(bone.parent.name) if bone.parent is not None else None for bone in bones
-        ]
+        # Helper bones between game bones stay at rest, so they move with the game bone
+        # above them: key each game bone relative to its nearest game ancestor.
+        parent = game_parents(armature, names)
 
         lift = _ground_lift(skeleton, animation, order, rest)
         reset_pose(armature)
@@ -339,7 +339,7 @@ def _sample_action(context, armature, action, rest, lift, names):
     start, end = (int(round(value)) for value in action.frame_range)
     bones = [armature.pose.bones[name] for name in names]
     local_inverse = [bone.bone.matrix_local.inverted() for bone in bones]
-    parents = [names.index(b.parent.name) if b.parent is not None else None for b in bones]
+    parents = game_parents(armature, names)
     joint_offsets = [
         None if parent is None else rest[parent].inverted() @ rest[index].translation
         for index, parent in enumerate(parents)

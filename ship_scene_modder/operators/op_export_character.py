@@ -2,14 +2,19 @@
 
 Rules (see core/character_writer.py for the display-list side):
 
-* Bones can't be added, removed, renamed or reordered: animations store one
-  rotation per bone, by number. Joints can be moved (longer or shorter bones):
-  each moved joint is written as a new translation from its parent. The root
-  joint can't move, because its position comes from the animation.
-  Mesh, UV, vertex colour and material edits are free.
-* Each vertex follows one bone: its strongest vertex group. Only limbs that
-  draw a mesh have a matrix slot (all slots are filled before the GPU runs the
-  list); a vertex weighted to any other bone follows its part's own bone.
+* The game's bones can't be removed or renamed, and each must stay under the
+  same game bone (animations store one rotation per bone, by number). Joints
+  can be moved (longer or shorter bones): each moved joint is written as a new
+  translation from its parent. The root joint can't move, because its position
+  comes from the animation. Mesh, UV, vertex colour and material edits are free.
+* Any other bone is a helper (controls, IK targets, extra deform bones). Helpers
+  are not exported; their vertex weights go to the nearest game bone above them
+  (the root if none), and animations are read from the game bones' final pose,
+  so helpers that drive game bones through constraints still count.
+* Each vertex follows one bone: its strongest game bone after merging helpers.
+  Only limbs that draw a mesh have a matrix slot (all slots are filled before
+  the GPU runs the list); a vertex weighted to any other bone follows its
+  part's own bone.
 * Edited vertices are un-posed from the Blender T-pose into the rest space of
   their bone, using the pose matrices stored on the armature at import.
 * Only display lists whose triangles changed are written, each with a new
@@ -36,6 +41,7 @@ from ..core.character_writer import (
     triangles_equal,
     vertex_resource_path,
 )
+from ..core.bone_helpers import game_parent_indices, helper_bone_map
 from ..core.crc64 import crc64
 from ..core.f3d_parser import parse_scene
 from ..core.skeleton_parser import limb_with_translation
@@ -77,23 +83,42 @@ def _pose_matrices(armature):
     ]
 
 
+def helper_bones(armature):
+    """``{helper bone name: game bone index it merges into}`` (the root if none above it)."""
+    return helper_bone_map(armature.data.bones, list(armature["ship_bone_names"]))
+
+
+def game_parents(armature, names):
+    """Each game bone's game parent index (skipping helpers between), or None."""
+    return game_parent_indices(armature.data.bones, names)
+
+
 def check_skeleton_lock(armature, skeleton, pose_matrices):
     """Check the bones still match the game's and return the edited joints.
 
-    Raises ValueError if bones were added, removed, renamed or reordered, or the root
-    joint moved. Returns ``(pose matrices with moved joints, {limb index: new game
+    Raises ValueError if game bones were removed or renamed, moved under a different
+    game bone, or the root joint moved. Other bones are helpers and are ignored. Returns ``(pose matrices with moved joints, {limb index: new game
     translation}, moved bone names)``. A joint within half a game unit of where it was
     imported counts as unmoved and keeps its exact original values.
     """
     names = list(armature["ship_bone_names"])
-    bones = list(armature.data.bones)
     if len(names) != len(skeleton.limbs) or len(pose_matrices) != len(skeleton.limbs):
         raise ValueError("The imported skeleton no longer matches the game's skeleton")
-    if [bone.name for bone in bones] != names:
+    missing = [name for name in names if name not in armature.data.bones]
+    if missing:
         raise ValueError(
-            "Bones were added, removed, renamed or reordered. The skeleton is locked: "
-            "the game's animations address bones by number. Undo the bone changes."
+            f"The game bone {missing[0]} was removed or renamed. The game's animations "
+            "address its bones by number, so they must all stay; added bones are fine."
         )
+    bones = [armature.data.bones[name] for name in names]
+    for index, parent in enumerate(game_parents(armature, names)):
+        if parent != skeleton.parents[index]:
+            expected = skeleton.parents[index]
+            raise ValueError(
+                f"{names[index]} is no longer under "
+                f"{'no other game bone' if expected is None else names[expected]}. "
+                "Game bones must keep their parents (helper bones in between are fine)."
+            )
     moved = [
         (bone.head_local - matrix.translation).length > JOINT_TOLERANCE
         for bone, matrix in zip(bones, pose_matrices)
@@ -235,8 +260,10 @@ class _PartExport:
     """One imported object's triangles, grouped by source display list."""
 
     def __init__(self, obj, armature, pose_inverse, slot_of, bone_index, archive, scene,
-                 new_textures):
+                 new_textures, helpers=()):
         self.obj = obj
+        self.helpers = set(helpers)
+        self.helper_vertices = 0
         self.new_textures = new_textures
         self.own = int(obj["ship_own_limb"])
         source = obj.get("ship_attach_source", "limb")
@@ -268,16 +295,19 @@ class _PartExport:
         group_bones = {
             group.index: bone_index.get(group.name) for group in self.obj.vertex_groups
         }
+        group_names = {group.index: group.name for group in self.obj.vertex_groups}
         bones = []
         for vertex in mesh.vertices:
-            best = None
+            # Helper groups map to their game bone, so their weights add up there.
+            totals = {}
             for element in vertex.groups:
                 bone = group_bones.get(element.group)
                 if bone is None or element.weight <= 0.0:
                     continue
-                if best is None or element.weight > best[1]:
-                    best = (bone, element.weight)
-            bone = self.own if best is None else best[0]
+                totals[bone] = totals.get(bone, 0.0) + element.weight
+            if any(group_names[e.group] in self.helpers for e in vertex.groups if e.weight > 0.0):
+                self.helper_vertices += 1
+            bone = max(totals, key=totals.get) if totals else self.own
             if bone != self.own and bone not in slot_of:
                 # Only limbs that draw a mesh get a matrix slot the list can load.
                 self.weight_fixes += 1
@@ -395,6 +425,8 @@ def character_modifications(context, archive, scene, skeleton, collection_name):
         limb: slot for slot, limb in enumerate(armature["ship_matrix_limb_order"])
     }
     bone_index = {name: index for index, name in enumerate(armature["ship_bone_names"])}
+    helpers = helper_bones(armature)
+    bone_index.update(helpers)
 
     vertex_header = None
     prefix = f"objects/{scene}/"
@@ -417,7 +449,8 @@ def character_modifications(context, archive, scene, skeleton, collection_name):
             ignored.append(obj.name)
             continue
         parts.append(_PartExport(
-            obj, armature, pose_inverse, slot_of, bone_index, archive, scene, new_textures
+            obj, armature, pose_inverse, slot_of, bone_index, archive, scene, new_textures,
+            helpers,
         ))
 
     # A display list can appear in several parts (a sub-list called by two
@@ -496,6 +529,15 @@ def character_modifications(context, archive, scene, skeleton, collection_name):
     if modifications:
         skeleton_data = archive.read_entry(skeleton.resource_path)
         modifications[skeleton.resource_path] = mark_custom(skeleton_data)
+    helper_vertices = sum(part.helper_vertices for part in parts)
+    if helpers:
+        line = f"{len(helpers)} helper bones were not exported"
+        if helper_vertices:
+            line += (
+                f"; {helper_vertices} vertices weighted to them follow the game bone above "
+                "each helper"
+            )
+        report.append(line)
     fixes = sum(part.weight_fixes for part in parts)
     if fixes:
         report.append(
@@ -507,4 +549,9 @@ def character_modifications(context, archive, scene, skeleton, collection_name):
     return modifications, report
 
 
-__all__ = ["character_modifications", "check_skeleton_lock"]
+__all__ = [
+    "character_modifications",
+    "check_skeleton_lock",
+    "game_parents",
+    "helper_bones",
+]
