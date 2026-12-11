@@ -1,0 +1,23 @@
+2ship2harkinian/build/
+2ship2harkinian/cmake-build-*/
+2ship2harkinian/assets/
+2ship2harkinian/.git/
+archive/
+*.o2r
+*.otr
+*.z64
+*.n64
+*.elf*
+*.png
+*.dds
+__pycache__/
+docs/HANDOFF.md
+CLAUDE.md
+docs/instructions-for-mm-project
+
+# Not part of this repository
+2ship2harkinian/
+.vscode/
+*.code-workspace
+.claudeignore
+dist/

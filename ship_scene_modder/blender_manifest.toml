@@ -1,0 +1,16 @@
+schema_version = "1.0.0"
+id = "ship_scene_modder"
+version = "0.1.0"
+name = "Casper's 2Ship Artist Hub"
+tagline = "Edit 2Ship2Harkinian scenes, characters and collision"
+maintainer = "proxicasper"
+type = "add-on"
+tags = ["Game Engine", "Import-Export", "Paint", "Animation"]
+blender_version_min = "4.2.0"
+license = ["GPL-2.0-or-later"]
+
+[permissions]
+files = "Read and write .o2r game archives and mod files"
+
+[build]
+paths_exclude_pattern = ["__pycache__/", "/tests/", ".*"]

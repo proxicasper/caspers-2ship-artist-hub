@@ -1,0 +1,272 @@
+# Casper's 2Ship Artist Hub
+
+A Blender extension for editing *The Legend of Zelda: Majora's Mask* as played in
+[2 Ship 2 Harkinian](https://github.com/2ship2harkinian/2ship2harkinian) (2S2H): import scenes, objects and
+characters straight from your own `mm.o2r`, edit them in Blender, and export a mod archive (`.o2r`) that the game
+loads from its `mods/` folder.
+
+Made by proxicasper. Built with a lot of help from AI (Claude); see [How this was made](#how-this-was-made).
+
+> **You need your own copy of the game.** 2S2H builds `mm.o2r` from your own ROM. This extension reads that file and
+> never includes or downloads any game data.
+
+> **Beta (0.1).** Developed and tested on Linux with Blender 5.3. Windows, macOS and Blender 4.2 should work but
+> haven't been tested yet; please report anything that breaks.
+
+*This is a fan-made community tool. It is not affiliated with or endorsed by Nintendo or the 2 Ship 2 Harkinian
+team. The Legend of Zelda and Majora's Mask are trademarks of Nintendo.*
+
+---
+
+## What it can do
+
+- **Browse the game's assets.** Scan `mm.o2r` and pick from a searchable list of scenes, rooms, characters, objects
+  and single meshes. Characters (anything with a skeleton) are detected automatically.
+- **Import with correct textures.** Textures, palettes, clamped/mirrored/repeating texture edges and the eye and
+  mouth textures that change at runtime all come in the way the game draws them.
+- **Edit scenes and write them back.** Move, add or delete geometry in a scene and export it. Collision (where Link
+  can walk) is imported as its own colour-coded collection and exported separately.
+- **Edit characters and write them back.** Reshape a character's mesh, change its UVs and vertex colours, give
+  faces brand-new materials with your own images, and export it as a custom model. Animations keep working.
+- **Swappable parts.** Hands holding items, sheathed swords, shields and similar parts are imported as hidden
+  objects on the bone they attach to. Show them to check how your edits look with them.
+- **Expression preview.** Faces whose eyes or mouth change in the game get an *Expression Preview* dropdown in the
+  panel, so you can check your face UVs against every expression.
+- **Paint textures** in Photoshop, Procreate or any other app, at any resolution, and load them back.
+- **Preview animations.** Play the game's own animations on an imported character.
+- **Normal maps** for the normal-map build of 2S2H (see [Normal maps](#normal-maps)).
+
+## Requirements
+
+- Blender **4.2 or newer** (developed and tested on 5.3; 4.2 itself has not been tested yet).
+- 2 Ship 2 Harkinian with an `mm.o2r` built from your ROM.
+
+## Installing
+
+1. In Blender, open **Edit → Preferences → Get Extensions**.
+2. Download `ship_scene_modder-<version>.zip` from this project's **Releases** page. Don't unzip it. In Blender,
+   open the menu in the top-right corner, choose **Install from Disk…**, and pick that `.zip`.
+3. Still in Preferences, expand the extension and set **Game archive (mm.o2r)** to the `mm.o2r` in your 2S2H
+   folder. You only do this once; every project uses it. The **2S2H mods folder** is found automatically when it sits
+   next to `mm.o2r`; if it isn't found, choose it there too.
+4. In the 3D Viewport, press **N** and open the **2Ship Artist Hub** tab.
+
+## Do I need to patch my game?
+
+**No.** Scene, collision and character mods use the same resource format as any other 2S2H mod and work with a normal
+2S2H install: put the `.o2r` in `mods/` and start the game.
+
+The one exception is **normal maps**, which need a 2S2H build with normal-map support (see [Normal maps](#normal-maps)).
+A normal 2S2H simply ignores them.
+
+### Which systems does it work on?
+
+- **The extension** is plain Python inside Blender, so it should run on Windows, macOS and Linux. So far it has only
+  been tested on Linux.
+- **The mods it makes** (scenes, collision, characters, textures) work with every 2S2H graphics backend: OpenGL,
+  DirectX 11 and Metal. Most mods use the same resources on every system.
+- **Normal maps** are the exception. The engine patch only covers the **OpenGL** renderer for now. On Windows you can
+  switch 2S2H to OpenGL in its graphics settings. Builds for every system are on the Releases page.
+
+## Project folders
+
+Each mod lives in its own folder. Click **New Project...** in the panel, pick where it goes and type a name, and the
+extension creates:
+
+```
+MyMod/
+├── MyMod.blend
+├── textures/   game textures exported for painting
+├── images/     images you make for the mod, such as normal maps
+└── output/     exported .o2r files
+```
+
+## Basic workflow
+
+1. Create or open a project.
+2. Click **Scan .o2r** and pick an asset. Use the category buttons and the search box to narrow the list.
+3. Check the **Import** box shows the asset you picked, then click its import button (**Import Character**, **Import
+   Scene + Collision** or **Import Object**). A progress bar shows under the button; large scenes take a little while.
+   Press **Esc** to cancel. Import one asset at a time.
+4. Edit.
+5. Click **Export Mod (.o2r)**. The mod is written to `output/<project name>.o2r`, and with **Install into mods
+   folder** on (the default) it's also copied into the game's `mods/` folder. To write somewhere else, fill in
+   **Output Mod .o2r**. A message tells you when the export worked and whether the mod is in the `mods/` folder.
+6. Start the game. Mods are read when the game starts, so restart it after exporting.
+
+**Good to know about the `mods/` folder:** 2S2H loads `.o2r` files from `mods/` *and every folder inside it*. To set
+a mod aside, move it out of `mods/` completely, or turn it off in the game under **Settings → Mod Menu**. If two
+mods change the same thing (for example two Link models), only one of them shows.
+
+**Testing a character you haven't unlocked yet:** in the game, press **F1** (or **Esc**) to open the menu bar, then
+**Dev Tools → Save Editor → Popout Save Editor**, and use **Change Link's Current Form**. Switch back before saving
+if you don't want to skip ahead in your playthrough.
+
+---
+
+## Notes for artists
+
+### Editing characters
+
+- **The skeleton is locked.** You can reshape, add to, delete from and re-UV the mesh as much as you like, but don't
+  add, remove, rename or move bones. The game's animations rotate bones by their number and take the character's
+  height from the original joints, and held items are placed relative to the hand bones. The exporter checks this and
+  explains what to undo if a bone changed.
+- **Each vertex follows one bone.** The game can't blend a vertex between two bones, so the exporter uses each
+  vertex's strongest vertex group. Weighting a vertex to a neighbouring bone (for example a neck vertex to the torso)
+  is fine; that's how the original models join their parts.
+- **Bones without a mesh can't hold vertices.** A few bones (such as the root) draw nothing in the game and have no
+  transform the mesh can use. Vertices weighted to them follow their part's own bone instead, and the export tells
+  you how many.
+- **Use the materials a part already has.** A face can switch to any material that the same part (head, hand, ...)
+  already uses. Brand-new materials are not supported yet.
+- **Only parts you changed are exported.** Everything else in the game stays as it was.
+- **Swappable parts are separate objects.** Hand, sword and shield variants live in the hidden `…_Attachments`
+  collection, and the far-away low-detail meshes in `…_FarLOD`. Edit them like any other part.
+- **Every form shares one bone layout.** Link's forms all have the same 21 bones, because the same animations drive
+  all of them. That's why Deku Link has a sword-sheath bone even though nothing is attached to it. You can still
+  model something onto it.
+
+### Faces and expressions
+
+- Link's eyes and mouth (and some other characters') are separate textures that the game swaps every frame:
+  8 eye textures (open, half, closed, looking left/right/up/down, wincing) and 4 mouth textures (closed, half, open,
+  smile).
+- **All expressions share the same UVs.** Moving the eye faces' UVs moves every expression. Use *Expression Preview*
+  to check them all.
+- **Expressions are swapped by the game, not by your model.** Blinking, wincing and so on keep working as long as the
+  eye and mouth faces keep their eye and mouth materials.
+
+### Painting textures in Photoshop, Procreate or any other app
+
+This needs a project (see [Project folders](#project-folders)). The buttons are in the **Textures** box of the
+sidebar, which appears once something is imported.
+
+1. Click **Export Textures for Painting**. Every texture of the imported asset is saved as a PNG in
+   `textures/<asset name>/`, using the game's names (for example `gLinkHumanEyesWincingTex.png`), including every
+   eye and mouth expression. The folder button next to **Reload Textures** opens it. PNGs that are already there are
+   kept, so clicking it again never overwrites your work.
+2. Paint them in any app. Keep the **file names** the same.
+   - **Photoshop:** work in RGB mode (not Indexed) and save with *Export As* or *Save As* → **PNG**, keeping
+     transparency.
+   - **Procreate:** bring the PNGs in through Files, iCloud Drive or AirDrop, then *Share* → **PNG**.
+   - Don't use JPEG (it adds blurry artifacts) and don't hand in PSD/Procreate files; export PNG.
+3. **Bigger is allowed; a different shape is not.** A 64×32 texture can come back at 64×32, 128×64, 256×128 and so
+   on. Keep the same width-to-height ratio, because the model's UVs cover the whole image.
+4. Click **Reload Textures** in Blender to see your paint on the model, then export the mod as usual (keep
+   **Painted Textures** ticked). Only images you changed are written, as full-colour textures, so palette limits
+   don't apply. A normal 2S2H loads them; no patch is needed.
+
+You can also paint directly in Blender's Texture Paint mode. Save the image afterwards (*Image → Save* in the Image
+Editor), otherwise **Reload Textures** skips it so your strokes aren't thrown away.
+
+Things to know before you paint:
+
+- **Shared textures change everywhere.** If another model or object uses the same texture, your edit shows up there
+  too.
+- **One texture, several colour versions.** A few textures are drawn with more than one colour palette (the PNG names
+  then end in `__<palette>`). The game can only take one painted version, so paint just one of them; it replaces all
+  the colour versions.
+- **Some textures are greyscale on purpose.** The game tints them with a colour while drawing, so any colour you paint
+  gets tinted as well.
+- **Paint can't move edges.** Where a texture lands on the model comes from the UVs. If your art needs a different
+  layout, change the UVs in Blender too.
+- **Shiny surfaces ignore UVs.** A few reflective surfaces (some metal and shields) get their texture coordinates from
+  the camera every frame, so their UVs have no effect in the game.
+
+### Brand-new materials (characters)
+
+You can give faces a completely new image, not just repaint an existing one:
+
+1. Select a part of the character and click **New Image Material** in the **Textures** box. Pick a PNG; it's copied
+   into the project's `images/` folder.
+2. In Edit Mode the new material goes straight onto the selected faces. Otherwise, select faces later and click
+   **Assign** in Blender's Material panel.
+3. UV-unwrap those faces onto the image. The image repeats outside the 0–1 UV square.
+4. Export as usual. Edit the image any time and click **Reload Textures**.
+
+Good to know:
+
+- Any size works, but a power of two (64, 128, 256, ...) for both sides looks sharpest, and keep it roughly square or
+  2:1. Very long, thin images get squashed into a 1024-texel slot first.
+- New materials are lit like the rest of the part (texture × lighting). A few parts don't set up their own colour
+  mixing; on those the export warns that the new material may pick up that part's tint.
+- Put new materials on parts that load their own textures (torso, head, shins and so on). Small swappable pieces
+  such as sword hilts borrow textures from the part drawn before them; the export tells you if you picked one.
+- New materials can't have normal maps yet, and they only work on characters for now.
+
+### Previewing animations
+
+After importing a character, the **Animation Preview** box lists the game's animations for it: hundreds for Link
+(idle, running, sword attacks, items, cutscenes), and each character's own animations for other characters. Click
+**Load Animation...**, type to search (for example `wait`, `run` or `kiru` for sword swings) and press **Space** to
+play. It plays at 20 frames per second, the game's speed. The round-arrow button puts the character back in its
+T-pose.
+
+The preview only moves the skeleton. Your mesh edits are always exported from the T-pose, so you can preview, edit
+and export in any order. Extreme poses can sink slightly into the floor, because the game handles height a little
+differently from Blender. Editing animations and exporting them to the game is on the [roadmap](ROADMAP.md).
+
+### Scenes and collision
+
+- **Collision is separate from what you see.** It's imported into `<SCENE>_Collision`. Each colour is a surface type
+  (a material named `col_type_NN`), and per-face flags are stored in the `col_flags` attribute. Editing the visible
+  model doesn't change where Link can walk; edit the collision mesh for that.
+- **Keep those names.** The exporter finds collision by the collection name `<SCENE>_Collision` and the surface type
+  by the `col_type_NN` material number. New collision faces without one of those materials get the type of the
+  nearest original face of the same kind (floor, wall or ceiling).
+- **Triangulate before exporting** (*Face → Triangulate Faces*, `Ctrl+T`).
+- Collision supports up to 8,191 vertices per scene; the panel shows the count.
+
+---
+
+## Not supported (yet)
+
+What's planned is in the [roadmap](ROADMAP.md).
+
+- Brand-new materials on scenes and static objects (characters only for now), and normal maps on new materials.
+- Changing a character's skeleton (adding, removing or moving bones), and editing animations.
+- Characters built from "skin" or "curve" limbs (3 of 214 skeletons, including Epona); they're marked unsupported in
+  the list.
+- Vertices blended between bones (each vertex follows one bone).
+- Parts the game positions with their own built-in placement (such as the shield on Link's back) are shown in an
+  approximate spot in Blender. They still export correctly.
+- Collision water boxes and camera data (kept unchanged from the game).
+- Master Quest scene folders.
+
+## Normal maps
+
+Normal maps need a 2S2H build with normal-map support; stock 2S2H ignores them. Download it for Windows, macOS or
+Linux from this project's **Releases** page, and install its `2s2h` program and `2ship.o2r` together. It looks exactly
+like stock 2S2H except for your normal maps. Normal maps only show with the **OpenGL** renderer for now (on Windows,
+pick OpenGL in 2S2H's graphics settings). Everything else in this extension works with stock 2S2H.
+The engine changes themselves are in [engine/normal-maps](engine/normal-maps/README.md).
+
+**Adding one:** select a part of the model, click on the material you want in the Material panel, then click **Add
+Normal Map** in the sidebar's **Textures** box. A flat `<texture>_nrm.png` appears in the textures folder next to
+the colour texture; paint it (or replace it with one baked in Substance, Blender, etc.) and click **Reload
+Textures**. It can be any size. Export writes it automatically.
+
+**Where they show up:** the game lights characters and most objects, and those react to normal maps. Most scenery
+(towns, dungeons) has its lighting baked into the model, so normal maps don't change it; the button tells you when a
+material is like that. For eyes and mouths, a normal map only shows with the default expression.
+
+Normal maps are read **OpenGL-style** (green means "facing up"), the convention used by Blender, Krita and Substance
+Painter's OpenGL export. Maps from DirectX-style tools have green inverted; turn on **Flip Green Channel** when
+exporting them. If you're not sure, export without it: if raised details look sunken in the game, turn it on.
+
+## Sharing mods
+
+To share a mod, send the `.o2r` from your project's `output/` folder; players put it in their `mods/` folder.
+Exported `.o2r` files contain data derived from the game (edited meshes and the original data around them). Share
+your own work responsibly, and never share `mm.o2r` or ROMs.
+
+## How this was made
+
+This extension was written by proxicasper with extensive help from an AI assistant (Claude), which wrote most of the
+code and documentation under proxicasper's direction and testing. If something is confusing or broken, please open an
+issue; see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+GPL-2.0-or-later.

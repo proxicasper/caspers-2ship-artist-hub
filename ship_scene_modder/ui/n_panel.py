@@ -1,0 +1,309 @@
+"""Compact 2Ship Artist Hub panel in the 3D Viewport sidebar."""
+
+import re
+import textwrap
+
+import bpy
+from bpy.types import Panel, UIList
+
+from ..core.col_codec import MAX_VERTICES
+from ..operators.op_export_scene import collision_vertex_count
+from ..operators.op_expression import expression_material
+from ..operators.op_import_scene import import_progress
+from ..operators.op_paint import normal_map_material
+from ..operators.op_animation import character_armature
+from ..paths import mods_folder, output_archive, preferences, project_folder
+
+
+def _draw_labeled_property(layout, settings, property_name: str, label: str):
+    column = layout.column(align=True)
+    column.label(text=label)
+    column.prop(settings, property_name, text="")
+
+
+def _draw_wrapped_text(layout, context, text: str):
+    region_width = context.region.width if context.region else 260
+    # Region width is in pixels; characters and box margins grow with the UI scale.
+    preferences = getattr(context, "preferences", None)
+    scale = getattr(getattr(preferences, "system", None), "ui_scale", 0.0) or 1.0
+    wrap_width = max(18, int((region_width - 40 * scale) / (6.5 * scale)))
+    column = layout.column(align=True)
+    column.scale_y = 0.7
+    for line in textwrap.wrap(text, width=wrap_width, break_long_words=True):
+        column.label(text=line)
+
+
+class SHIP_SCENEMODDER_UL_assets(UIList):
+    bl_idname = "SHIP_SCENEMODDER_UL_assets"
+
+    def draw_item(
+        self, _context, layout, _data, item, _icon, _active_data, _active_propname, _index
+    ):
+        layout.label(text=item.label, icon="NONE")
+
+    def draw_filter(self, _context, layout):
+        layout.prop(self, "filter_name", text="", icon="VIEWZOOM")
+
+    def filter_items(self, context, data, property_name):
+        items = getattr(data, property_name)
+        flags = bpy.types.UI_UL_list.filter_items_by_name(
+            self.filter_name,
+            self.bitflag_filter_item,
+            items,
+            "label",
+        )
+        if not flags:
+            flags = [self.bitflag_filter_item] * len(items)
+
+        category = context.scene.ship_scene_modder.asset_category
+        if category != "ALL":
+            for index, item in enumerate(items):
+                if item.kind.upper() != category:
+                    flags[index] &= ~self.bitflag_filter_item
+        return flags, []
+
+
+class VIEW3D_PT_ship_scene_modder(Panel):
+    bl_label = "Casper's 2Ship Artist Hub"
+    bl_idname = "VIEW3D_PT_ship_scene_modder"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "2Ship Artist Hub"
+
+    def draw(self, context):
+        layout = self.layout
+        settings = context.scene.ship_scene_modder
+
+        project_box = layout.box()
+        project = project_folder()
+        if project is None:
+            project_box.label(text="Project", icon="FILE_FOLDER")
+            _draw_wrapped_text(
+                project_box,
+                context,
+                "Keep each mod in its own project folder (the .blend plus textures, "
+                "images and output folders).",
+            )
+            project_box.operator(
+                "ship_scene_modder.new_project", text="New Project...", icon="NEWFOLDER"
+            )
+        else:
+            project_box.label(text=f"Project: {project.name}", icon="FILE_FOLDER")
+
+        game = layout.box()
+        game.label(text="Game", icon="FILE_ARCHIVE")
+        prefs = preferences(context)
+        if prefs is not None:
+            _draw_labeled_property(game, prefs, "game_archive", "Game archive (mm.o2r)")
+        else:
+            _draw_labeled_property(game, settings, "base_o2r", "Game archive (mm.o2r)")
+        mods = mods_folder(context)
+        if mods is not None:
+            game.label(text=f"Mods folder: {mods}", icon="CHECKMARK")
+        else:
+            row = game.row()
+            row.alert = True
+            row.label(text="Mods folder not found", icon="ERROR")
+            if prefs is not None:
+                _draw_labeled_property(game, prefs, "mods_folder", "2S2H mods folder")
+
+        paths = layout.box()
+        paths.label(text="Assets", icon="VIEWZOOM")
+        paths.operator("ship_scene_modder.scan_o2r", text="Scan .o2r", icon="VIEWZOOM")
+
+        paths.label(text="Asset Category")
+        paths.row(align=True).prop(settings, "asset_category", expand=True)
+        if settings.asset_items:
+            paths.template_list(
+                "SHIP_SCENEMODDER_UL_assets",
+                "ship_scene_modder_assets",
+                settings,
+                "asset_items",
+                settings,
+                "asset_active_index",
+                rows=7,
+                maxrows=7,
+            )
+        else:
+            _draw_wrapped_text(
+                paths, context, "Scan the archive to discover scenes, rooms, objects, and meshes."
+            )
+
+        imports = layout.box()
+        imports.label(text="Import", icon="IMPORT")
+        _draw_labeled_property(imports, settings, "scene_name", "Scene / Object")
+        if settings.target_resource:
+            folder, _slash, name = settings.target_resource.rpartition("/")
+            selected = imports.column(align=True)
+            selected.label(text=name, icon="RIGHTARROW_THIN")
+            if folder:
+                selected.label(text=f"in {folder}")
+        kind = settings.asset_kind or "scene"
+        if kind == "character":
+            import_text = "Import Character"
+        elif kind == "scene" and settings.asset_scope == "scenes/nonmq":
+            import_text = "Import Scene + Collision"
+        else:
+            import_text = "Import Object"
+        imports.operator(
+            "ship_scene_modder.import_scene",
+            text=import_text,
+            icon="FILE_REFRESH",
+        )
+        progress = import_progress()
+        if progress is not None:
+            imports.progress(factor=progress["factor"], type="BAR", text=progress["label"])
+            imports.label(text="Press Esc to cancel", icon="INFO")
+
+        material = expression_material(context)
+        if material is not None:
+            faces = layout.box()
+            faces.label(text="Expression Preview", icon="HIDE_OFF")
+            current = material.get("ship_preview_texture") or material.get(
+                "ship_texture_path", ""
+            )
+            faces.operator_menu_enum(
+                "ship_scene_modder.preview_expression",
+                "texture",
+                text=current.rsplit("/", 1)[-1] or "Choose",
+            )
+            _draw_wrapped_text(
+                faces,
+                context,
+                "The game swaps these textures at runtime; all of them share this "
+                "material's UVs.",
+            )
+
+        if bpy.data.collections.get(settings.visual_collection_name) is not None:
+            paint = layout.box()
+            paint.label(text="Textures", icon="BRUSH_DATA")
+            paint.operator("ship_scene_modder.export_paint_textures", icon="EXPORT")
+            row = paint.row(align=True)
+            row.operator("ship_scene_modder.reload_paint_textures", icon="FILE_REFRESH")
+            row.operator("ship_scene_modder.open_textures_folder", text="", icon="FILE_FOLDER")
+            if settings.asset_kind == "character":
+                paint.operator(
+                    "ship_scene_modder.new_image_material", icon="MATERIAL"
+                )
+            material = normal_map_material(context)
+            if material is not None:
+                paint.operator(
+                    "ship_scene_modder.add_normal_map",
+                    text=f"Add Normal Map: {material['ship_texture_path'].rsplit('/', 1)[-1]}",
+                    icon="NORMALS_FACE",
+                )
+            else:
+                paint.label(text="Select a textured part to add a normal map", icon="INFO")
+
+        armature = character_armature(context)
+        if armature is not None:
+            motion = layout.box()
+            motion.label(text="Animation Preview", icon="ARMATURE_DATA")
+            action = armature.animation_data.action if armature.animation_data else None
+            row = motion.row(align=True)
+            row.operator(
+                "ship_scene_modder.load_animation",
+                text=action.name if action is not None else "Load Animation...",
+                icon="PLAY",
+            )
+            row.operator("ship_scene_modder.clear_animation", text="", icon="LOOP_BACK")
+            if action is not None:
+                _draw_wrapped_text(
+                    motion,
+                    context,
+                    "Preview only: the export always uses the T-pose mesh. Press Space to play.",
+                )
+
+        exports = layout.box()
+        exports.label(text="Export", icon="EXPORT")
+        _draw_labeled_property(exports, settings, "output_o2r", "Output Mod .o2r (optional)")
+        default_output = output_archive(context)
+        if not settings.output_o2r.strip():
+            if default_output is not None:
+                exports.label(text=f"Writes output/{default_output.name}", icon="FILE")
+            else:
+                _draw_wrapped_text(
+                    exports, context, "Create a project or choose an output file to export."
+                )
+        exports.prop(settings, "install_to_mods")
+        full_scene = (
+            (settings.asset_kind or "scene") == "scene"
+            and settings.asset_scope == "scenes/nonmq"
+        )
+        character = settings.asset_kind == "character"
+        if character:
+            _draw_wrapped_text(
+                exports,
+                context,
+                "Character export writes the edited parts. The skeleton is locked: "
+                "edit the mesh, not the bones.",
+            )
+        elif not full_scene:
+            _draw_wrapped_text(exports, context, "Visual/collision write-back requires a full scene.")
+        visual_row = exports.row()
+        visual_row.enabled = full_scene or character
+        visual_row.prop(settings, "export_visual")
+        collision_row = exports.row()
+        collision_row.enabled = full_scene
+        collision_row.prop(settings, "export_collision")
+        exports.prop(settings, "export_textures")
+        exports.prop(settings, "export_normal_maps")
+        if settings.export_normal_maps:
+            _draw_wrapped_text(
+                exports,
+                context,
+                "Normal maps are read OpenGL-style (green = up). If yours came from a "
+                "DirectX tool, or the bumps look inside-out in the game, turn on the flip.",
+            )
+            exports.prop(settings, "normal_green_flip", text="Flip Green Channel")
+
+        if settings.export_collision and full_scene:
+            try:
+                count = collision_vertex_count(context, settings.scene_name.strip())
+                row = exports.row()
+                row.alert = count > MAX_VERTICES
+                row.label(
+                    text=f"Collision vertices: {count:,} / {MAX_VERTICES:,}",
+                    icon="ERROR" if count > MAX_VERTICES else "MESH_DATA",
+                )
+            except (RuntimeError, ValueError):
+                exports.label(text="Collision collection not ready", icon="INFO")
+
+        exports.operator(
+            "ship_scene_modder.export_scene",
+            text="Export Mod (.o2r)",
+            icon="PACKAGE",
+        )
+
+        collision = layout.box()
+        collision.label(text="Quick Collision Surface Type", icon="MATERIAL")
+        active = context.active_object
+        if active is None or active.type != "MESH" or context.mode != "EDIT_MESH":
+            _draw_wrapped_text(
+                collision,
+                context,
+                "Enter Edit Mode on a collision mesh and select faces.",
+            )
+            return
+
+        types = []
+        for material in active.data.materials:
+            if material is None:
+                continue
+            match = re.fullmatch(r"col_type_(\d+)", material.name)
+            if match:
+                types.append(int(match.group(1)))
+        if not types:
+            _draw_wrapped_text(collision, context, "Active mesh has no col_type_NN materials.")
+            return
+
+        grid = collision.grid_flow(row_major=True, columns=4, even_columns=True, even_rows=True)
+        for surface_type in types:
+            button = grid.operator(
+                "ship_scene_modder.assign_surface_type",
+                text=f"{surface_type:02d}",
+            )
+            button.surface_type = surface_type
+
+
+CLASSES = (SHIP_SCENEMODDER_UL_assets, VIEW3D_PT_ship_scene_modder)

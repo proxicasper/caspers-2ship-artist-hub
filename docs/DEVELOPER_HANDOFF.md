@@ -1,0 +1,225 @@
+# Developer handoff
+
+Technical notes for anyone continuing work on this repository: how the pieces fit, what the game data looks like,
+what has been verified, and what is left. For using the extension, see the [README](../README.md).
+
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| `ship_scene_modder/` | The Blender extension (Blender 4.2+ extension format, `blender_manifest.toml`). |
+| `ship_scene_modder/core/` | Pure Python, no `bpy`. Archive access, parsers, writers, codecs. Unit-testable outside Blender. |
+| `ship_scene_modder/operators/` | Blender operators: scan, import, export (scene, collision, character), expression preview, texture painting. |
+| `ship_scene_modder/ui/` | The 3D Viewport N-panel ("2Ship Artist Hub" tab). |
+| `ship_scene_modder/paths.py` | Where the game archive, mods folder, project folder and output live (extension preferences + the saved .blend's folder). |
+| `ship_scene_modder/tests/` | `test_reference_pipeline.py`, built on small synthetic archives (no game data). |
+| `engine/normal-maps/` | The normal-map engine patches (`libultraship.patch`, `2ship2harkinian.patch`, against 2S2H `99a989d7`) and how to build them. |
+| `engine/patchers/` | `swap_shader.py` puts a changed `default.shader.glsl` into a copy of `2ship.o2r` for testing. |
+| `scripts/` | The original standalone scripts the extension replaced (CLI exporters, Blender text-editor scripts, diagnostics). Kept for reference. They read `SHIP_GAME_DIR` (2S2H folder with `mm.o2r` and `mods/`, default `~/2s2h`) and `SHIP_WORK_DIR` (JSON/PNG cache, default `~/2s2h_work`). |
+| `tests/legacy/` | The original synthetic test harnesses and a standalone C++ test for the tangent-space lighting helper. |
+
+Run the extension tests from the repository root:
+
+```sh
+python3 -m unittest ship_scene_modder.tests.test_reference_pipeline
+```
+
+## Game data primer
+
+### Archives and resources
+
+- `.o2r` files are ZIP archives. A mod archive overrides base resources with the same path. 2S2H loads every `.o2r`
+  under `mods/`, **including subfolders** (`ModMenu.cpp`, `recursive_directory_iterator`); load order is managed in
+  *Settings → Mod Menu*.
+- New paths in a mod resolve too: archives are indexed by the CRC64 of each file path (`Archive::IndexFile`).
+- Every resource starts with a 0x40-byte header: byte 0 endianness, **byte 1 IsCustom**, bytes 4-7 a type tag
+  (`TLDO` display list, `RRAO` array/vertices, `XETO` texture, `LKSO` skeleton, `BLSO` limb, `MNAO` animation,
+  `LOCO` collision).
+- Display lists: header, an 8-byte ucode word at 0x40, commands from 0x48. There is no command count. Most commands
+  are 8 bytes; `0x20 0x31 0x32 0x33 0x35 0x36 0x42` are 16 bytes and carry a CRC64 path hash in the last 8 bytes.
+- Vertex arrays: `(0x19, count)` at 0x40, then 16-byte records `<hhhHhhBBBB>` (x, y, z, flag, s, t, r, g, b, a).
+  For lit surfaces `r, g, b` are a signed normal; for unlit (pre-lit) surfaces they are a colour.
+- Textures: `(type, width, height, size)` at 0x40, pixels at 0x50. Types 1 RGBA32, 2 RGBA16, 3 CI4, 4 CI8, 5 I4,
+  6 I8, 7 IA4, 8 IA8, 9 IA16. Version 1 texture resources add flags and horizontal/vertical scale factors
+  (`TEX_FLAG_LOAD_AS_RAW`), which is how high-resolution replacements work.
+- Name conventions are unreliable (`gLinkHumanEarTex` has no `Tex_`), so the catalog and parser classify resources by
+  their type tag and fall back to names only for untagged synthetic archives.
+
+### Display-list commands that matter
+
+| Opcode | Meaning |
+|---|---|
+| `0x32` | Load vertices by hash: count `(w0 >> 12) & 0xFF`, first slot `((w0 >> 1) & 0x7F) - count`, byte offset `w1`. |
+| `0x05` / `0x06` / `0x07` | One triangle / two triangles / quad; vertex slots stored ×2. |
+| `0x20` | Set texture or palette by hash. |
+| `0xFD` | Set texture by **segment address**: runtime-swapped textures such as eyes (segment 8) and mouths (segment 9). |
+| `0xDA` | Load a matrix. `0D000000 + slot * 0x40 + 1` is a limb matrix of a flexible skeleton. |
+| `0x36` / `0xD8` | Push a matrix by hash / pop it (used to place sheathed swords and back shields). |
+| `0x31` / `0x35` | Call / branch to another list by hash. `0xDE` calls a segment list (for example the cull list in segment 0x0C). |
+| `0x33` | Marker; lists begin with one carrying their own path hash. |
+| `0x3D` | `G_DL_INDEX`, a runtime segment call. |
+| `0xD9`, `0xB6`, `0xB7` | Geometry mode; bit `0x20000` = lighting, `0x40000` = texture generation. |
+| `0xD7`, `0xF5`, `0xF2` | Texture scale, tile settings (wrap/mirror/clamp, mask, shift) and tile bounds. |
+
+### Coordinates
+
+Game space is +Y up, +Z forward, +X the character's left. Blender space is
+`(x, y, z)_blender = (x, -z, y)_game * 0.01`, a proper rotation that keeps winding.
+
+### UVs
+
+The renderer (libultraship `Interpreter`) computes texture coordinates as: stored `s, t` × `G_TEXTURE` scale, ÷ 32,
+the tile shift, minus the tile origin, ÷ the wrap period, then per-axis clamp/mirror/wrap (wrap with mask 0 acts as
+clamp). Texture-generated surfaces ignore stored coordinates. `core/uv_mapping.py` keeps the linear part in Blender's
+UV layer (exactly invertible) and the importer rebuilds the non-linear addressing in material nodes. Every textured
+vertex use in the base archive (766,263) round-trips through 32-bit UVs exactly.
+
+### Skeletons and animation
+
+- Flexible skeletons draw limbs depth-first. Each limb that has a mesh gets the next matrix slot in segment 0x0D, and
+  its own matrix is loaded before its list runs. Lists load other limbs' matrices to join parts; every slot is
+  valid, because the whole frame's command list (with all matrices) is built before the GPU runs it.
+- Animations store one rotation per limb plus the root translation (`z_skelanime.c`); limb lengths come from the
+  skeleton's joint positions. Changing joints therefore changes how every animation looks, and root height comes
+  from the animation.
+- All five player forms use the same 21-limb layout (`PLAYER_LIMB_*`), because the player animations are shared.
+- 2S2H treats a player skeleton with the IsCustom header byte set as a custom model (`Player_IsCustomLinkModel`):
+  always the high-detail LOD, no waist swap. Hands, sheath and shields are still chosen from tables of display-list
+  paths (`z_player_lib.c`), so rewriting those paths changes them.
+- Eyes and mouths: the head list draws segment 8/9; the player code points those segments at one of 8 eye / 4 mouth
+  textures each frame. All expressions share the face UVs, size and format.
+
+### Collision
+
+`CollisionHeader` (`LOCO`): bounds, vertices, 16-byte polygons `(type, vA, vB, vC, nx, ny, nz, dist)` with three flag
+bits in the top of each vertex index (max 8,191 vertices), then surface types, camera data and water boxes.
+`normal = normalize((B - A) × (C - A)) * 32767`, `dist = -(n · A)`.
+
+## Pipeline
+
+### Paths and projects (`paths.py`, `operators/op_project.py`)
+
+The game archive and mods folder are add-on preferences (`AddonPreferences`, shared by all .blend files); the scene
+property `base_o2r` is a hidden per-file fallback used when the module is registered without preferences (tests,
+scripts). A project is the saved .blend's folder with `textures/`, `images/` and `output/`; the default export is
+`output/<blend name>.o2r`, optionally copied into the mods folder. Export refuses to write `mm.o2r`/`2ship.o2r`.
+
+### Scan (`core/asset_catalog.py`, `operators/op_scan_o2r.py`)
+
+Reads each resource's header tag (about 1.5 s for the full archive). Produces records of kind `scene`, `room`,
+`character` (one per skeleton; skin/curve-limb skeletons are marked unsupported), `object` (static parts) and `mesh`
+(single uncalled display lists).
+
+### Parse (`core/f3d_parser.py`)
+
+Walks root display lists, following calls, and returns vertices, faces, materials (texture, palette, palette bank,
+lighting, runtime segment), per-face UV modes, per-face source `(list, byte offset)` and per-corner matrix references.
+Runtime segment textures get a default from the same object (eyes: "Open", mouth: "Closed") and a list of all
+candidates (`segment_textures`).
+
+### Import (`operators/op_import_scene.py`)
+
+- Scenes: one visual collection plus `<SCENE>_Collision` (materials `col_type_NN`, face attribute `col_flags`).
+- Characters: an armature in a generated T-pose (`core/tpose_retarget.py`, from the idle frame), one object per limb
+  deformed by vertex groups, a hidden `…_Attachments` collection (parts not referenced by limbs, placed by name, then
+  by their matrix loads, then on the root; `core/character_parts.py`) and a hidden `…_FarLOD` collection.
+- Stored for export: pose matrices, bone names and matrix-slot order on the armature; per face `ship_src_dl` and
+  `ship_src_offset`; per vertex `orig_index` and `ship_explicit_matrix`; per material the texture, palette, lighting,
+  segment, UV mode (JSON), size and expression candidates. Vertex colours are written through `color_srgb` so bytes
+  survive exactly (the linear channel changes 73 of 256 values).
+
+### Scene export (`core/f3d_writer.py`)
+
+Patch mode edits vertices in place, neutralises deleted triangles and injects new ones into the nearest display list
+with the same material (copying a texture-switch block when needed). Rebuild mode treats the Blender collection as
+the whole scene. Both refuse writes that would leave holes.
+
+### Character export (`operators/op_export_character.py`, `core/character_writer.py`)
+
+1. Skeleton lock: bone count, names, order and joint positions must match the import.
+2. Each vertex follows its strongest vertex group (bones without a matrix slot fall back to the part's own bone) and
+   is un-posed through that bone's stored pose matrix into game units.
+3. Normals are recomputed only for moved lit vertices; UVs go through `uv_to_raw`.
+4. A display list is rewritten only if its triangles differ from the original. The writer copies every non-geometry
+   command and regenerates each geometry run ("section") from the triangles with the same material, in batches of up
+   to 32 vertices, loading limb matrices as needed. Vertices go to a new `shipVtx_<hash>` resource.
+5. The skeleton is written with IsCustom set.
+
+### Texture painting (`operators/op_paint.py`, `core/tex_codec.py`)
+
+The asset's textures are the images of its materials plus every expression candidate (decoded on demand, kept with a
+fake user). Images are tagged with texture path, palette path and palette index. *Export Textures for Painting*
+writes PNGs to `textures/<visual collection without _Visual>/` (palette suffix only when one texture appears with
+several palettes; existing files are kept) and remaps each image to its file. On mod export, an image whose size or
+pixels differ from the decoded original becomes a version-1 texture resource at the original path: type RGBA32,
+`TEX_FLAG_LOAD_AS_RAW`, `HByteScale = new_width * 4 / (original_width * original_bytes_per_pixel)`,
+`VPixelScale = new_height / original_height`. The engine's raw import path then uploads it directly (palettes and
+format are ignored), and `LoadBlock` byte counts are scaled by the same factors. Two different paints of one texture
+(two palettes) are refused.
+
+### Normal maps (`operators/op_paint.py`, `operators/op_export_scene.py`)
+
+*Add Normal Map* writes a flat `<texture>_nrm.png` (diffuse size) into the asset's textures folder if missing, loads
+it as Non-Color, tags it `ship_normal_for`, and connects Image Texture → Normal Map → Principled Normal (reusing
+existing nodes). Export packs every image on a Principled Normal input as an RGBA32 version-0 texture at
+`<diffuse path>_nrm`, which the patched engine loads for lit default-shader draws. Pre-lit
+(`ship_uses_vertex_colors`) materials and runtime-segment (expression) materials get a warning: the engine ignores
+the first and only pairs the second with the default expression.
+
+### New materials on characters (`core/character_writer.py`, `operators/op_export_character.py`)
+
+A material without `ship_uv_mode` is new. Its Base Color image becomes `objects/<object>/shipTex_<crc64(image
+name)>`: a version-1 raw RGBA32 texture whose "original" is an RGBA16 virtual texture of a power-of-two size with
+the image's aspect and at most 1024 texels (`virtual_texture_size`). UVs use `new_material_mode` (repeat, masks =
+log2 of the virtual size). The material key is `(path, None, 0, uses_vertex_colors, None, ("ship_new",))`, where
+lighting follows the list's last original face. `rebuild_display_list` draws new-material triangles just before
+`0xDF`: our combiner (`TEXEL0 * SHADE`, alpha `TEXEL0`; only when the list sets its own combiner), `G_TEXTURE` on
+(only when the list sets it), an RGBA16 `LOADBLOCK` into tile 0, the geometry, then the list's last texture-load group
+(the `0x20`/`0xFD` ... `0xF2` run containing `0xF3`/`0xF4`), last `0xFC` and last `0xD7` again, so lists drawn later
+see the same state. Lists that never load a texture are refused, because their texture state is inherited and could
+not be restored. The `RebuildResult.kept_combiner` flag reports lists where the inherited combiner is kept.
+
+### Animation preview (`core/skeleton_parser.py`, `core/animation_pose.py`, `operators/op_animation.py`)
+
+`list_animations` finds animations that fit a skeleton: the object's own normal (type 0) animations whose index
+table has `limbs + 1` entries, plus every `objects/gameplay_keep/gPlayerAnim_*` player animation (type 1) for
+`object_link_*`. `parse_animation` decodes all frames of either kind (normal: `values[i]` if `i < limit`, else
+`values[i + frame]`). `frame_pose` runs the frame through the same forward kinematics as the T-pose
+(`tpose_retarget.pose`, Euler order stored on the armature as `ship_tpose_euler_order`). For each bone the move
+`D = animated @ tpose^-1` (both in Blender armature space) becomes `matrix_basis = local^-1 @ D_parent^-1 @ D @ local`,
+keyed as location + quaternion on a new action at 20 fps. A constant lift matches the idle pose's lowest joint to the
+T-pose's. Only the pose changes; export reads undeformed mesh data and rest bones.
+
+### Collision export (`core/col_codec.py`)
+
+Recomputes normals, distances and bounds, deduplicates vertices, keeps flags and the surface/camera/water tail
+byte-for-byte, and gives untyped faces the type of the nearest original face of the same kind.
+
+## Verification status
+
+| Area | Status |
+|---|---|
+| Unit tests | 36 passing. |
+| Catalog scan of the full base archive | 101 scenes, 348 rooms, 214 characters, 452 objects, 7,358 meshes. |
+| UV round trip | All textured vertex uses exact. |
+| Character writer | All 181 display lists of the five Link objects rebuild and re-parse to identical triangles. |
+| Character round trip in Blender | Importing and exporting all five Link forms unedited writes nothing. |
+| Character edit in the game | A scaled-head Human Link loads as a custom model; head stays attached; face textures intact. |
+| Texture painting in Blender | Human Link: 48 PNGs (all expressions); unedited export writes nothing; edited and 4x upscaled RGBA16 and CI8 textures export as scaled raw RGBA32. |
+| Texture painting in the game | 4x replacements of palette (CI8) and RGBA16 textures on Human Link render at full resolution. |
+| Normal maps in the game | Exaggerated `_nrm` maps on 15 Human Link textures render as lit bumps with the patched OpenGL engine. |
+| New materials in the game | A new checker image on Human Link's tunic renders untinted; parts drawn afterwards are unaffected. |
+| Animation preview | Link idle/run/sword animations pose correctly (renders); NPC normal animations load (Armos, chest-shop owner). 210 of 214 skeletons parse; 504 sampled NPC animations decode. |
+| Collision round trip | `Z2_CLOCKTOWER` collision parses and serialises byte-identically. |
+| Scene edits in the game | Earlier script-based write-backs verified; the extension's scene export path is not yet verified in the game. |
+| Blender 4.2 | Not tested (developed on 5.3). |
+
+## Known gaps and next steps
+
+1. **Brand-new materials on scenes and static objects** (characters are done), and normal maps for new materials.
+2. **Animation editing and export**: write edited Blender actions back as animation resources.
+3. **Packaging the normal-map engine changes** for release. They currently cover the OpenGL renderer only; DirectX 11
+   and Metal need the same shader work.
+4. Skin/curve-limb skeletons, Master Quest scenes, collision water boxes and camera data.
+5. `tests/legacy/` harnesses still expect the sandbox paths they were written in (`/tmp/wb`, `/mnt/user-data/outputs`)
+   and need adapting before they run.

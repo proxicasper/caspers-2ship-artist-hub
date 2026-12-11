@@ -1,0 +1,149 @@
+"""Find a character's swappable parts and the bone each one attaches to.
+
+Characters draw more display lists than their skeleton references: hands
+holding items, sheathed swords, shields, and effect pieces. The game swaps
+these in from code, drawing them in the space of the limb they replace, so the
+importer attaches each one to that limb's bone.
+"""
+
+import os
+import struct
+from collections import Counter
+from typing import Callable, Iterable, Optional, Sequence
+
+from .crc64 import crc64
+from .f3d_parser import BIG_COMMANDS, CALL_COMMANDS, DISPLAY_LIST_OFFSET
+
+DISPLAY_LIST_TAG = b"TLDO"
+DYNAMIC_MATRIX_SEGMENT = 0x0D
+MATRIX_SIZE = 0x40
+
+# Words in a part name that point at a limb other than the one they spell.
+_PART_SYNONYMS = {
+    "Scabbard": "Sheath",
+    "Sheathed": "Sheath",
+    "Shield": "Sheath",
+}
+
+
+def root_display_lists(names: Sequence[str], read: Callable[[str], bytes]) -> list[str]:
+    """Return the display lists in ``names`` that no other list in ``names`` calls."""
+    hashes = {crc64(name): name for name in names}
+    called = set()
+    for name in names:
+        data = read(name) or b""
+        position = DISPLAY_LIST_OFFSET
+        while position + 8 <= len(data):
+            word0 = struct.unpack_from("<I", data, position)[0]
+            opcode = word0 >> 24
+            if opcode == 0xDF:
+                break
+            command_size = 16 if opcode in BIG_COMMANDS else 8
+            if position + command_size > len(data):
+                break
+            if opcode in CALL_COMMANDS:
+                word2, word3 = struct.unpack_from("<II", data, position + 8)
+                target = hashes.get((word2 << 32) | word3)
+                if target is not None:
+                    called.add(target)
+            position += command_size
+    return [name for name in names if name not in called]
+
+
+def _basename(path: str) -> str:
+    return path.rsplit("/", 1)[-1]
+
+
+def limb_part_names(limb_paths: Sequence[str]) -> tuple[str, list[str]]:
+    """Return the shared limb-name prefix and each limb's part name.
+
+    ``gLinkHumanLeftHandLimb`` in a skeleton of ``gLinkHuman*Limb`` limbs
+    becomes ``LeftHand``.
+    """
+    stems = [_basename(path).removesuffix("Limb") for path in limb_paths]
+    prefix = os.path.commonprefix(stems) if len(stems) > 1 else ""
+    # Never cut into the first capitalised word of a part name.
+    while prefix and any(stem[len(prefix):len(prefix) + 1].islower() for stem in stems):
+        prefix = prefix[:-1]
+    return prefix, [stem[len(prefix):] for stem in stems]
+
+
+def attachment_display_lists(
+    object_display_lists: Iterable[str],
+    read: Callable[[str], bytes],
+    limb_paths: Sequence[str],
+    limb_display_lists: Iterable[str],
+    *,
+    single_skeleton: bool,
+) -> list[str]:
+    """Return the object's uncalled display lists that no limb draws.
+
+    When the object holds several skeletons, only lists named with this
+    skeleton's limb prefix (``gLinkGoron...``) are kept, so one character
+    does not collect another's parts.
+    """
+    names = sorted(
+        name for name in object_display_lists
+        if not name.endswith("Mtx_000000")
+    )
+    used = set(limb_display_lists)
+    roots = [name for name in root_display_lists(names, read) if name not in used]
+    if single_skeleton:
+        return roots
+    prefix, _parts = limb_part_names(limb_paths)
+    if not prefix:
+        return []
+    return [name for name in roots if _basename(name).startswith(prefix)]
+
+
+def bone_from_name(display_list: str, limb_paths: Sequence[str]) -> Optional[int]:
+    """Return the limb a part's name points at, or None.
+
+    The longest limb part name found in the display-list name wins, so
+    ``LeftHandHoldingKokiriSword`` picks ``LeftHand`` over ``Left``-anything.
+    """
+    prefix, parts = limb_part_names(limb_paths)
+    name = _basename(display_list)
+    if prefix and name.startswith(prefix):
+        name = name[len(prefix):]
+    best = None
+    for index, part in enumerate(parts):
+        if part and part in name and (best is None or len(part) > len(parts[best])):
+            best = index
+    if best is not None:
+        return best
+    for word, part in _PART_SYNONYMS.items():
+        if word in name and part in parts:
+            return parts.index(part)
+    return None
+
+
+def bone_from_matrix_refs(
+    face_vertex_matrix_refs: Iterable[Sequence[Optional[int]]],
+    matrix_limb_order: Sequence[int],
+) -> Optional[int]:
+    """Return the limb whose skinning matrix most vertices load, or None."""
+    counts = Counter()
+    for refs in face_vertex_matrix_refs:
+        for ref in refs:
+            if ref is None or ref >> 24 != DYNAMIC_MATRIX_SEGMENT or not ref & 1:
+                continue
+            offset = ref & 0x00FFFFFE
+            if offset % MATRIX_SIZE:
+                continue
+            slot = offset // MATRIX_SIZE
+            if slot < len(matrix_limb_order):
+                counts[matrix_limb_order[slot]] += 1
+    if not counts:
+        return None
+    return counts.most_common(1)[0][0]
+
+
+__all__ = [
+    "DISPLAY_LIST_TAG",
+    "attachment_display_lists",
+    "bone_from_matrix_refs",
+    "bone_from_name",
+    "limb_part_names",
+    "root_display_lists",
+]

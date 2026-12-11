@@ -1,0 +1,1417 @@
+import math
+import struct
+import tempfile
+import unittest
+from collections import Counter
+from pathlib import Path
+from zipfile import ZIP_STORED, ZipFile
+
+from ship_scene_modder.core import (
+    MeshInput,
+    MeshPolygon,
+    MeshVertex,
+    Skeleton,
+    SkeletonLimb,
+    build_collision_from_mesh_with_stats,
+    decode_ia4,
+    decode_texture,
+    decode_palette,
+    encode_rgba32_resource,
+    encode_replacement_texture,
+    encode_new_texture,
+    parse_texture_resource,
+    replacement_scales,
+    texture_resource_header,
+    has_meaningful_alpha,
+    open_o2r,
+    parse_object_skeleton,
+    parse_collision_header,
+    parse_scene,
+    parse_player_animation_frame,
+    parse_skeleton_rest_pose,
+    write_back_scene,
+)
+from ship_scene_modder.core.asset_catalog import scan_archive_assets
+from ship_scene_modder.core.character_writer import (
+    Corner,
+    Triangle,
+    display_list_sections,
+    is_new_material,
+    new_material_key,
+    virtual_texture_size,
+    limb_matrix_ref,
+    original_triangles,
+    rebuild_display_list,
+    triangles_equal,
+    vertex_resource_path,
+)
+from ship_scene_modder.core.crc64 import crc64
+from ship_scene_modder.core.animation_pose import frame_pose
+from ship_scene_modder.core.skeleton_parser import Skeleton, SkeletonLimb, parse_animation
+from ship_scene_modder.core.character_parts import (
+    attachment_display_lists,
+    bone_from_matrix_refs,
+    bone_from_name,
+    limb_part_names,
+)
+from ship_scene_modder.core.tpose_retarget import (
+    Limb,
+    choose_order,
+    lateral_axis_hints,
+    mv,
+    pose,
+    tpose,
+)
+
+
+def _vertex_record(index, point):
+    return struct.pack(
+        "<hhhHhhBBBB", *point, 0, point[0], point[2], 10 + index, 20, 30, 255
+    )
+
+
+def _texture_file(texture_type, width, height):
+    return (
+        bytes(0x40)
+        + struct.pack("<IIII", texture_type, width, height, width * height * 2)
+        + bytes(0x10)
+        + bytes(width * height * 2)
+    )
+
+
+def _resource_file(magic, payload):
+    return bytes(4) + magic + bytes(0x40 - 8) + payload
+
+
+def _write_resource_string(value):
+    encoded = value.encode()
+    return struct.pack("<i", len(encoded)) + encoded
+
+
+def _skeleton_fixture(limb_type=2):
+    object_name = "TEST_SKELETON"
+    prefix = f"objects/{object_name}/"
+    root_path = prefix + "rootLimb"
+    child_path = prefix + "childLimb"
+    display_list = prefix + "childDL"
+    secondary_display_list = prefix + "childDL2"
+
+    def limb_resource(
+        translation, child, sibling, limb_display_list, limb_display_list_2=""
+    ):
+        payload = (
+            struct.pack("<BB", limb_type, 0)
+            + _write_resource_string("")
+            + struct.pack("<HI", 0, 0)
+            + _write_resource_string("")
+            + bytes(12 + 6)
+            + _write_resource_string("")
+            + _write_resource_string("")
+            + _write_resource_string(limb_display_list)
+            + _write_resource_string(limb_display_list_2)
+            + struct.pack("<hhhBB", *translation, child, sibling)
+        )
+        return _resource_file(b"BLSO", payload)
+
+    skeleton_payload = (
+        struct.pack("<BBIIBI", 1, limb_type, 2, 1, limb_type, 2)
+        + _write_resource_string(root_path)
+        + _write_resource_string(child_path)
+    )
+    return {
+        prefix + "skeleton": _resource_file(b"LKSO", skeleton_payload),
+        root_path: limb_resource((0, 10, 0), 1, 0xFF, ""),
+        child_path: limb_resource(
+            (0, 20, 0), 0xFF, 0xFF, display_list, secondary_display_list
+        ),
+    }
+
+
+def _make_display_list_fixture():
+    scene = "Z2_TEST"
+    prefix = f"scenes/nonmq/{scene}/"
+    vertex_name = prefix + "Z2_TEST_room_00Vtx_000000"
+    texture1 = prefix + "Z2_TEST_room_00Tex_000010"
+    texture2 = prefix + "Z2_TEST_room_00Tex_000020"
+    root_name = prefix + "Z2_TEST_room_00DL_000100"
+    sub_name = prefix + "Z2_TEST_room_00DL_000200"
+    vertices = [
+        (0, 0, 0), (100, 0, 0), (0, 0, 100), (100, 0, 100), (0, 0, 200),
+        (100, 0, 200), (300, 0, 0), (400, 0, 0), (300, 0, 100),
+    ]
+
+    def path_hash(name):
+        from ship_scene_modder.core.crc64 import crc64
+        return crc64(name)
+
+    def big(opcode, low_word, word1, name):
+        hashed = path_hash(name)
+        return struct.pack(
+            "<IIII", (opcode << 24) | low_word, word1, hashed >> 32, hashed & 0xFFFFFFFF
+        )
+
+    def op8(opcode, word1=0):
+        return struct.pack("<II", opcode << 24, word1)
+
+    def tri1(a, b, c):
+        return struct.pack("<II", 0x05000000 | (a * 2 << 16) | (b * 2 << 8) | c * 2, 0)
+
+    def tri2(first, second):
+        word0 = 0x06000000 | (first[0] * 2 << 16) | (first[1] * 2 << 8) | first[2] * 2
+        word1 = (second[0] * 2 << 16) | (second[1] * 2 << 8) | second[2] * 2
+        return struct.pack("<II", word0, word1)
+
+    def setup(texture):
+        return (
+            op8(0xE7) + big(0x20, 0, 0, texture) + op8(0xF5, 0x07054150)
+            + op8(0xE6) + op8(0xF3, 0x073FF100) + op8(0xE7)
+            + op8(0xF5, 0x00054150) + op8(0xF2, 0x0007C07C)
+            + op8(0xFA, 0xFFFFFFFF) + op8(0xD9, 0x00230405)
+        )
+
+    end = op8(0xDF)
+    root_commands = (
+        setup(texture1)
+        + op8(0xDA, 0x0D0001C1)
+        + big(0x32, (3 << 12) | (3 << 1), 0, vertex_name)
+        + op8(0xDA, 0x0D000201)
+        + big(0x32, (3 << 12) | (6 << 1), 3 * 16, vertex_name)
+        + op8(0xDE, 0x09000001)
+        + op8(0x2A, 0x23FBDE64)
+        + tri1(0, 1, 2)
+        + tri1(1, 3, 2)
+        + tri2((2, 3, 4), (3, 5, 4))
+        + big(0x31, 0, 0, sub_name)
+        + end
+    )
+    sub_commands = (
+        setup(texture2)
+        + big(0x32, (3 << 12) | (3 << 1), 6 * 16, vertex_name)
+        + tri1(0, 1, 2)
+        + end
+    )
+    archive = {
+        vertex_name: (
+            bytes(0x40) + struct.pack("<II", 0x19, len(vertices))
+            + b"".join(_vertex_record(i, point) for i, point in enumerate(vertices))
+        ),
+        texture1: _texture_file(2, 8, 8),
+        texture2: _texture_file(2, 8, 8),
+        root_name: bytes(0x48) + root_commands,
+        sub_name: bytes(0x48) + sub_commands,
+    }
+    return scene, archive
+
+
+def _make_shared_palette_fixture():
+    scene = "Z2_SHARED_PALETTE"
+    prefix = f"scenes/nonmq/{scene}/"
+    vertex_name = prefix + "Z2_SHARED_PALETTEVtx_000000"
+    display_list = prefix + "Z2_SHARED_PALETTEDL_000000"
+    texture = "misc/scene_texture_08/scene_texture_08_Tex_000010"
+    palette = "misc/scene_texture_08/gLinkHumanSkinTLUT"
+
+    def big(opcode, low_word, word1, name):
+        from ship_scene_modder.core.crc64 import crc64
+        hashed = crc64(name)
+        return struct.pack(
+            "<IIII", (opcode << 24) | low_word, word1, hashed >> 32, hashed & 0xFFFFFFFF
+        )
+
+    def op8(opcode, word1=0):
+        return struct.pack("<II", opcode << 24, word1)
+
+    palette_words = [(31 << 11) | 1] * 16 + [(31 << 1) | 1] * 16
+    palette_data = b"".join(struct.pack(">H", value) for value in palette_words)
+    texture_data = bytes((0x10,))
+    commands = (
+        big(0x20, 0, 0, palette)
+        + op8(0xF5, 7 << 24)
+        + op8(0xF0, (7 << 24) | (31 << 14))
+        + big(0x20, 0, 0, texture)
+        + op8(0xF5, 1 << 20)
+        + big(0x32, (3 << 12) | (3 << 1), 0, vertex_name)
+        + struct.pack("<II", 0x05000000 | (2 << 8) | 4, 0)
+        + op8(0xDF)
+    )
+    archive = {
+        vertex_name: (
+            bytes(0x40) + struct.pack("<II", 0x19, 3)
+            + b"".join(
+                _vertex_record(index, point)
+                for index, point in enumerate(((0, 0, 0), (100, 0, 0), (0, 0, 100)))
+            )
+        ),
+        display_list: bytes(0x48) + commands,
+        texture: (
+            bytes(0x40) + struct.pack("<IIII", 3, 2, 1, len(texture_data))
+            + bytes(0x10) + texture_data
+        ),
+        palette: (
+            bytes(0x40) + struct.pack("<IIII", 2, 32, 1, len(palette_data))
+            + bytes(0x10) + palette_data
+        ),
+    }
+    return scene, archive, texture, palette, palette_data
+
+
+def _make_geometry_mode_fixture():
+    scene = "Z2_GEOMETRY_MODE"
+    prefix = f"scenes/nonmq/{scene}/"
+    vertex_name = prefix + "Z2_GEOMETRY_MODEVtx_000000"
+    display_list = prefix + "Z2_GEOMETRY_MODEDL_000000"
+    vertices = ((0, 0, 0), (100, 0, 0), (0, 0, 100))
+
+    def op8(opcode, word1=0):
+        return struct.pack("<II", opcode << 24, word1)
+
+    def geometry_mode(clear_mask, set_mask):
+        return struct.pack(
+            "<II",
+            (0xD9 << 24) | (~clear_mask & 0x00FFFFFF),
+            set_mask,
+        )
+
+    def tri1():
+        return struct.pack("<II", 0x05000204, 0)
+
+    from ship_scene_modder.core.crc64 import crc64
+
+    digest = crc64(vertex_name)
+    commands = (
+        geometry_mode(0, 0x00020000)
+        + struct.pack(
+            "<IIII",
+            (0x32 << 24) | (3 << 12) | (3 << 1),
+            0,
+            digest >> 32,
+            digest & 0xFFFFFFFF,
+        )
+        + tri1()
+        + op8(0xB6, 0x00020000)
+        + tri1()
+        + op8(0xDF)
+    )
+    archive = {
+        vertex_name: (
+            bytes(0x40) + struct.pack("<II", 0x19, len(vertices))
+            + b"".join(
+                _vertex_record(index, point)
+                for index, point in enumerate(vertices)
+            )
+        ),
+        display_list: bytes(0x48) + commands,
+    }
+    return scene, archive
+
+
+def _make_uv_mode_fixture():
+    scene, archive = _make_geometry_mode_fixture()
+    display_list = next(name for name in archive if name.endswith("DL_000000"))
+    data = archive[display_list]
+    commands = data[0x48:]
+    vertex_load = commands[8:24]
+
+    def set_tile(cms, masks, shifts, cmt, maskt, shiftt):
+        word1 = (cmt << 18) | (maskt << 14) | (shiftt << 10) | (cms << 8) | (masks << 4) | shifts
+        return struct.pack("<II", 0xF5 << 24, word1)
+
+    tile_size = struct.pack("<II", (0xF2 << 24) | (4 << 12) | 8, (31 * 4 + 4 << 12) | (15 * 4 + 8))
+    texture = struct.pack("<II", 0xD7000002, 0x8000FFFF)
+    tri1 = struct.pack("<II", 0x05000204, 0)
+    archive[display_list] = data[:0x48] + (
+        vertex_load
+        + texture
+        + set_tile(2, 5, 1, 1, 4, 0)
+        + tile_size
+        + tri1
+        + set_tile(0, 5, 0, 0, 5, 0)
+        + tri1
+        + struct.pack("<II", 0xDF << 24, 0)
+    )
+    return scene, archive
+
+
+def _blender_position(game_position):
+    x, y, z = game_position
+    return (x * 0.01, -z * 0.01, y * 0.01)
+
+
+def _make_mesh(scene_data, vertex_specs, polygon_specs, name="Z2_TEST_room_00DL_000100"):
+    vertices = [
+        MeshVertex(_blender_position(position), orig_index)
+        for orig_index, position in vertex_specs
+    ]
+    polygons = []
+    for face_vertices, material_index, raw_uvs in polygon_specs:
+        material = scene_data["materials"][material_index]
+        width, height = material["w"], material["h"]
+        uvs = tuple(
+            (s / 32.0 / width, 1.0 - t / 32.0 / height)
+            for s, t in raw_uvs
+        )
+        polygons.append(MeshPolygon(tuple(face_vertices), material_index, uvs))
+    return MeshInput(
+        name,
+        vertices,
+        polygons,
+        tuple(f"Z2_TEST_mat{index:02d}_x" for index in range(len(scene_data["materials"]))),
+        (
+            (1.0, 0.0, 0.0, 0.0),
+            (0.0, 1.0, 0.0, 0.0),
+            (0.0, 0.0, 1.0, 0.0),
+            (0.0, 0.0, 0.0, 1.0),
+        ),
+    )
+
+
+def _original_mesh(scene_data):
+    vertices = [
+        (index, tuple(vertex[:3]))
+        for index, vertex in enumerate(scene_data["vertices"])
+    ]
+    polygons = [
+        (
+            tuple(face[:3]),
+            face[3],
+            [tuple(scene_data["vertices"][index][3:5]) for index in face[:3]],
+        )
+        for face in scene_data["faces"]
+    ]
+    return _make_mesh(scene_data, vertices, polygons)
+
+
+def _merge(archive, modifications):
+    return {**archive, **modifications}
+
+
+def _canonical_points(points):
+    start = min(range(3), key=lambda index: points[index])
+    return tuple(points[start:] + points[:start])
+
+
+def _plane(a, b, c):
+    u = tuple(b[i] - a[i] for i in range(3))
+    v = tuple(c[i] - a[i] for i in range(3))
+    cross = (
+        u[1] * v[2] - u[2] * v[1],
+        u[2] * v[0] - u[0] * v[2],
+        u[0] * v[1] - u[1] * v[0],
+    )
+    length = math.sqrt(sum(value * value for value in cross))
+    normal = tuple(value / length for value in cross)
+    quantized = tuple(int(round(value * 32767)) for value in normal)
+    distance = int(round(-sum(normal[i] * a[i] for i in range(3))))
+    return quantized, distance
+
+
+class ReferencePipelineTests(unittest.TestCase):
+    def setUp(self):
+        self.scene, self.archive = _make_display_list_fixture()
+        self.parsed = parse_scene(self.archive, self.scene)
+
+    def test_harness_parser_handles_da_and_provenance(self):
+        self.assertEqual(len(self.parsed["faces"]), 5)
+        self.assertEqual(
+            self.parsed["face_vertex_matrix_refs"],
+            [
+                [0x0D0001C1] * 3,
+                [0x0D0001C1, 0x0D000201, 0x0D0001C1],
+                [0x0D0001C1, 0x0D000201, 0x0D000201],
+                [0x0D000201] * 3,
+                [0x0D000201] * 3,
+            ],
+        )
+        self.assertEqual(self.parsed["diagnostics"]["problems"], {})
+        self.assertEqual(self.parsed["diagnostics"]["unknown_ops"], {})
+        root = next(name for name in self.archive if name.endswith("DL_000100"))
+        first_triangle = self.parsed["face_src"][0]
+        da_offset = self.archive[root].index(struct.pack("<II", 0xDA000000, 0x0D0001C1))
+        self.assertEqual(first_triangle, [root, da_offset + 64, 0])
+        self.assertEqual(len(self.parsed["face_src"]), len(self.parsed["faces"]))
+        self.assertIn(root, self.parsed["root_final"])
+
+    def test_o2r_archive_api_and_mod_output(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            base_path = Path(temporary_directory) / "mm.o2r"
+            mod_path = Path(temporary_directory) / "mod.o2r"
+            with ZipFile(base_path, "w", ZIP_STORED) as archive_file:
+                for name, data in self.archive.items():
+                    archive_file.writestr(name, data)
+            with open_o2r(base_path) as archive:
+                parsed = parse_scene(archive, self.scene)
+                self.assertEqual(parsed["faces"], self.parsed["faces"])
+                mesh = _original_mesh(parsed)
+                changed_vertices = list(mesh.vertices)
+                changed = changed_vertices[0]
+                changed_vertices[0] = MeshVertex(
+                    (changed.position[0] + 0.5, changed.position[1], changed.position[2]),
+                    changed.orig_index,
+                    changed.normal,
+                )
+                changed_mesh = MeshInput(
+                    mesh.name, changed_vertices, mesh.polygons, mesh.materials, mesh.matrix_world
+                )
+                result = write_back_scene(
+                    archive, parsed, [changed_mesh], dry_run=False, output_path=mod_path
+                )
+                self.assertTrue(result.written)
+                self.assertEqual(result.stats["vertices_moved"], 1)
+            with ZipFile(mod_path, "r") as mod_archive:
+                self.assertEqual(set(mod_archive.namelist()), {self.parsed["vertex_files"][0][0]})
+
+    def test_stage3_rgba32_resource_layout(self):
+        pixels = bytes((0, 64, 128, 255, 255, 192, 32, 255))
+        resource = encode_rgba32_resource(2, 1, pixels)
+        self.assertEqual(resource[4:8], b"XETO")
+        self.assertEqual(struct.unpack_from("<I", resource, 8)[0], 0)
+        self.assertEqual(struct.unpack_from("<IIII", resource, 0x40), (1, 2, 1, len(pixels)))
+        self.assertEqual(resource[0x50:], pixels)
+
+    def test_replacement_texture_is_raw_rgba32_scaled_to_the_original(self):
+        original = (
+            texture_resource_header(0)
+            + struct.pack("<IIII", 3, 32, 16, 256)  # CI4 32x16
+            + bytes(256)
+        )
+        pixels = bytes(range(256)) * (128 * 64 * 4 // 256)
+        resource = encode_replacement_texture(original, 128, 64, pixels)
+        self.assertEqual(resource[:8], original[:8])
+        self.assertEqual(struct.unpack_from("<I", resource, 8)[0], 1)
+        info = parse_texture_resource(resource)
+        self.assertEqual((info["type"], info["width"], info["height"], info["flags"]), (1, 128, 64, 1))
+        # 128 RGBA32 pixels per row against 32 CI4 pixels (16 bytes): 32x the bytes.
+        self.assertEqual((info["h_byte_scale"], info["v_pixel_scale"]), (32.0, 4.0))
+        self.assertEqual(info["data"], pixels)
+        self.assertEqual(replacement_scales(2, 32, 32, 32, 32), (2.0, 1.0))
+        with self.assertRaises(ValueError):
+            encode_replacement_texture(original, 128, 64, pixels[:-4])
+
+    def test_texture_alpha_detection_ignores_opaque_and_fully_transparent_images(self):
+        opaque = bytes((10, 20, 30, 255, 40, 50, 60, 255))
+        transparent = bytes((10, 20, 30, 0, 40, 50, 60, 255))
+        fully_transparent = bytes((10, 20, 30, 0, 40, 50, 60, 0))
+        partial = bytes((10, 20, 30, 128))
+
+        self.assertFalse(has_meaningful_alpha(opaque))
+        self.assertTrue(has_meaningful_alpha(transparent))
+        self.assertFalse(has_meaningful_alpha(fully_transparent))
+        self.assertTrue(has_meaningful_alpha(partial))
+        with self.assertRaises(ValueError):
+            has_meaningful_alpha(b"\x00\x00\x00")
+
+    def test_ia4_decodes_packed_intensity_and_alpha_nibbles(self):
+        rgba = decode_texture(7, 3, 1, bytes((0xD3, 0xE0)))
+        self.assertEqual(
+            rgba,
+            bytes((
+                216, 216, 216, 255,
+                36, 36, 36, 255,
+                252, 252, 252, 0,
+            )),
+        )
+        with self.assertRaisesRegex(ValueError, "IA4 data too short"):
+            decode_ia4(b"", 1, 1)
+
+    def test_ci4_decodes_selected_palette_bank(self):
+        palette = decode_palette(
+            b"".join(
+                struct.pack(">H", value)
+                for value in ([(31 << 11) | 1] * 16 + [(31 << 1) | 1] * 16)
+            )
+        )
+        rgba = decode_texture(3, 2, 1, bytes((0x10,)), palette, palette_index=1)
+        self.assertEqual(
+            rgba,
+            bytes((0, 0, 255, 255, 0, 0, 255, 255)),
+        )
+
+    def test_parser_resolves_shared_texture_and_loads_tlut_for_ci4(self):
+        scene, archive, texture, palette, palette_data = _make_shared_palette_fixture()
+        parsed = parse_scene(archive, scene)
+        material = parsed["materials"][parsed["faces"][0][3]]
+
+        self.assertEqual(material["texture_path"], texture)
+        self.assertEqual(material["palette_path"], palette)
+        self.assertEqual(material["palette_index"], 1)
+        self.assertEqual(
+            parsed["root_final_palette_indices"],
+            {next(name for name in archive if "DL_" in name): 1},
+        )
+        self.assertNotIn(
+            "texture or palette outside this scene",
+            parsed["diagnostics"]["problems"],
+        )
+        rgba = decode_texture(
+            material["type"],
+            material["w"],
+            material["h"],
+            archive[texture][0x50:],
+            decode_palette(palette_data),
+            palette_index=material["palette_index"],
+        )
+        self.assertEqual(rgba[:4], bytes((0, 0, 255, 255)))
+
+    def test_uv_mapping_round_trips_scale_shift_and_tile_origin(self):
+        from ship_scene_modder.core.uv_mapping import (
+            IDENTITY_MODE, axis_addressing, is_plain_repeat, make_mode, raw_to_uv, uv_to_raw,
+        )
+        self.assertEqual(raw_to_uv(None, 32, 16, 512, 256), (0.5, 0.5))
+        self.assertEqual(raw_to_uv(IDENTITY_MODE, 32, 16, 512, 256), (0.5, 0.5))
+        tile = {"cms": 1, "cmt": 2, "masks": 5, "maskt": 4, "shifts": 1, "shiftt": 15,
+                "uls": 8, "ult": 4, "lrs": 132, "lrt": 64}
+        mode = make_mode((0x8000, 0xFFFF), tile)
+        for s_value, t_value in ((0, 0), (1000, -320), (-4096, 2048), (31, 17)):
+            u, v = raw_to_uv(mode, 32, 16, s_value * 4, t_value)
+            self.assertEqual(uv_to_raw(mode, 32, 16, u, v), (s_value * 4, t_value))
+        # s: 4096 * 0.5 / 32 = 64 texels, >> 1 = 32, minus uls 8/4 = 2 -> 30 texels of 32.
+        u, _v = raw_to_uv(mode, 32, 16, 4096, 0)
+        self.assertAlmostEqual(u, 30 / 32)
+        # t: shift 15 doubles; 32/32 = 1 texel -> 2, minus ult 4/4 = 1 -> 1 texel of 16.
+        _u, v = raw_to_uv(mode, 32, 16, 0, 32)
+        self.assertAlmostEqual(v, 1.0 - 1 / 16)
+        self.assertEqual(axis_addressing(mode, 0, 32), (None, 32, True))
+        self.assertEqual(axis_addressing(mode, 1, 16), (16, 16, False))
+        self.assertFalse(is_plain_repeat(mode, 32, 16))
+        plain = make_mode((0xFFFF, 0xFFFF), dict(tile, cms=0, cmt=0, masks=5, maskt=4))
+        self.assertTrue(is_plain_repeat(plain, 32, 16))
+        no_mask = make_mode((0xFFFF, 0xFFFF), dict(tile, cms=0, masks=0))
+        self.assertEqual(no_mask["wrap"][0], 2)
+
+    def test_parser_records_per_face_uv_modes(self):
+        scene, archive = _make_uv_mode_fixture()
+        parsed = parse_scene(archive, scene)
+
+        self.assertEqual(len(parsed["faces"]), 2)
+        self.assertEqual(parsed["faces"][0][3], parsed["faces"][1][3])
+        first, second = (parsed["uv_modes"][index] for index in parsed["face_uv_modes"])
+        self.assertEqual(first["scale"], (0x8000, 0xFFFF))
+        self.assertEqual(first["wrap"], (2, 1))
+        self.assertEqual(first["shift"], (1, 0))
+        self.assertEqual(first["origin"], (4, 8))
+        self.assertEqual(first["tile_size"], (32, 16))
+        self.assertEqual(second["wrap"], (0, 0))
+        self.assertEqual(second["texgen"], 0)
+        self.assertNotEqual(parsed["face_uv_modes"][0], parsed["face_uv_modes"][1])
+
+    def test_parser_tracks_lighting_mode_per_triangle(self):
+        scene, archive = _make_geometry_mode_fixture()
+        parsed = parse_scene(archive, scene)
+
+        self.assertEqual(len(parsed["faces"]), 2)
+        lit, pre_lit = (
+            parsed["materials"][face[3]]
+            for face in parsed["faces"]
+        )
+        self.assertFalse(lit["uses_vertex_colors"])
+        self.assertTrue(pre_lit["uses_vertex_colors"])
+        self.assertNotEqual(parsed["faces"][0][3], parsed["faces"][1][3])
+
+    def test_parser_parses_multiple_selected_root_display_lists(self):
+        scene, archive = _make_display_list_fixture()
+        prefix = f"scenes/nonmq/{scene}/"
+        root = next(name for name in archive if name.endswith("DL_000100"))
+        secondary = prefix + "Z2_TEST_room_00DL_000300"
+        archive[secondary] = archive[
+            next(name for name in archive if name.endswith("DL_000200"))
+        ]
+
+        parsed = parse_scene(
+            archive, scene, display_lists=(root, secondary)
+        )
+
+        self.assertEqual(len(parsed["faces"]), 6)
+
+    def test_skeleton_parser_reads_limb_hierarchy_and_bind_offsets(self):
+        skeleton = parse_object_skeleton(_skeleton_fixture(), "TEST_SKELETON")
+        self.assertIsNotNone(skeleton)
+        self.assertEqual(skeleton.limb_type, 2)
+        self.assertEqual(skeleton.parents, (None, 0))
+        self.assertEqual(skeleton.draw_order, (0, 1))
+        self.assertEqual(skeleton.display_list_count, 1)
+        self.assertEqual(skeleton.limbs[1].translation, (0, 20, 0))
+        self.assertEqual(
+            skeleton.limbs[1].display_lists,
+            (
+                "objects/TEST_SKELETON/childDL",
+                "objects/TEST_SKELETON/childDL2",
+            ),
+        )
+
+    def test_skeleton_parser_accepts_standard_limbs(self):
+        skeleton = parse_object_skeleton(
+            _skeleton_fixture(limb_type=1), "TEST_SKELETON"
+        )
+        self.assertIsNotNone(skeleton)
+        self.assertEqual(skeleton.limb_type, 1)
+        self.assertTrue(all(limb.limb_type == 1 for limb in skeleton.limbs))
+
+    def test_player_animation_parser_reads_linked_frame_vectors(self):
+        animation_path = "objects/TEST_SKELETON/idle"
+        data_path = "misc/link_animetion/idle_Data"
+        frame_values = tuple(range(20))
+        archive = {
+            animation_path: _resource_file(
+                b"MNAO",
+                struct.pack("<Ih", 1, 2)
+                + _write_resource_string(f"__OTR__{data_path}"),
+            ),
+            data_path: _resource_file(
+                b"MAPO",
+                struct.pack("<I20h", len(frame_values), *frame_values),
+            ),
+        }
+
+        frame = parse_player_animation_frame(
+            archive, animation_path, limb_count=2, frame_index=1
+        )
+
+        self.assertEqual(frame.root_translation, (10, 11, 12))
+        self.assertEqual(frame.rotations, ((13, 14, 15), (16, 17, 18)))
+        self.assertEqual(frame.frame_count, 2)
+        self.assertEqual(frame.data_path, data_path)
+
+    def test_player_skeleton_uses_shared_idle_animation(self):
+        animation_path = "objects/gameplay_keep/gPlayerAnim_Link_m_wait"
+        data_path = "misc/link_animetion/test_idle_Data"
+        frame_values = (10, 20, 30, 0, 0, 0, 16384, 0, 0, 0)
+        archive = {
+            animation_path: _resource_file(
+                b"MNAO",
+                struct.pack("<Ih", 1, 1)
+                + _write_resource_string(f"__OTR__{data_path}"),
+            ),
+            data_path: _resource_file(
+                b"MAPO",
+                struct.pack("<I10h", len(frame_values), *frame_values),
+            ),
+        }
+        skeleton = Skeleton(
+            resource_path="objects/object_link_child/test_skeleton",
+            skeleton_type=1,
+            limb_type=2,
+            limbs=(
+                SkeletonLimb("root", 2, (0, 0, 0), 1, 0xFF, ()),
+                SkeletonLimb("arm", 2, (0, 10, 0), 0xFF, 0xFF, ()),
+            ),
+            parents=(None, 0),
+        )
+
+        rest_pose = parse_skeleton_rest_pose(
+            archive, skeleton, "objects/object_link_child/"
+        )
+
+        self.assertEqual(rest_pose[0], (10.0, 20.0, 30.0))
+        self.assertEqual(rest_pose[1], (0.0, 0.0, 0.0))
+        self.assertAlmostEqual(rest_pose[2][0], math.pi / 2)
+
+    def test_tpose_retargets_limbs_using_parent_links(self):
+        limbs = [
+            Limb("Root", -1, (0, 0, 0)),
+            Limb("UpperRoot", 0, (0, 10, 0)),
+            Limb("LeftShoulder", 1, (0, 0, 5)),
+            Limb("LeftForearm", 2, (5, 0, 0)),
+            Limb("RightShoulder", 1, (0, 0, -5)),
+            Limb("RightForearm", 4, (5, 0, 0)),
+            Limb("LeftThigh", 0, (0, 0, 2)),
+            Limb("LeftShin", 6, (5, 0, 0)),
+        ]
+
+        order, scores = choose_order(limbs)
+        rotations, positions, info = tpose(limbs, order)
+
+        self.assertEqual(order, "XYZ")
+        self.assertIn("XYZ", scores)
+        self.assertIn(2, info["retargeted"])
+        self.assertIn(6, info["retargeted"])
+        self.assertAlmostEqual(positions[7][1] - positions[6][1], -5.0)
+        self.assertAlmostEqual(positions[3][1] - positions[2][1], 0.0)
+        self.assertEqual(len(rotations), len(limbs))
+
+    def _assert_forward_kinematics(self, limbs, rotations, positions):
+        for index, limb in enumerate(limbs):
+            if limb.parent < 0:
+                continue
+            expected = mv(rotations[limb.parent], limb.trans)
+            for axis in range(3):
+                self.assertAlmostEqual(
+                    positions[index][axis],
+                    positions[limb.parent][axis] + expected[axis],
+                    places=7,
+                )
+
+    def test_tpose_aligns_arm_chains_and_squares_feet(self):
+        limbs = [
+            Limb("Root", -1, (0, 0, 0)),
+            Limb("Pelvis", 0, (0, 0, 0), euler=(0, -0.3, 0)),
+            Limb("UpperRoot", 1, (0, 10, 0), euler=(0, 0.2, 0)),
+            Limb("Neck", 2, (0, 5, 0), euler=(0, -0.4, 0)),
+            Limb("Head", 3, (0, 4, 0), euler=(0.1, 0.8, 0.05)),
+            Limb("LeftShoulder", 2, (0, 0, 5), euler=(0, 0.3, 0)),
+            Limb("LeftForearm", 5, (5, 0, 0), euler=(0, -0.2, 0)),
+            Limb("LeftHand", 6, (5, 0, 0)),
+            Limb("RightShoulder", 2, (0, 0, -5), euler=(0, -0.3, 0)),
+            Limb("RightForearm", 8, (5, 0, 0), euler=(0, 0.2, 0)),
+            Limb("RightHand", 9, (5, 0, 0)),
+            Limb("LeftFoot", 0, (0, -2, 1), euler=(0.2, 0.7, -0.1)),
+            Limb("RightFoot", 0, (0, -2, -1), euler=(-0.2, -0.6, 0.1)),
+        ]
+        idle_rotations, _positions = pose(limbs)
+
+        rotations, positions, info = tpose(limbs)
+
+        self._assert_forward_kinematics(limbs, rotations, positions)
+        self.assertIn(2, info["yaw_aligned"])
+        self.assertIn(4, info["yaw_aligned"])
+        # Feet are squared on their own axes, so differently tilted idle feet end up identical and level.
+        for row in range(3):
+            for column in range(3):
+                self.assertAlmostEqual(rotations[11][row][column], rotations[12][row][column], places=7)
+        for axis in ((1, 0, 0), (0, 1, 0), (0, 0, 1)):
+            world = mv(rotations[11], axis)
+            self.assertAlmostEqual(max(abs(component) for component in world), 1.0, places=7)
+        self.assertNotEqual(rotations[11], idle_rotations[11])
+
+        for parent, child, side in (
+            (5, 6, 1.0),
+            (6, 7, 1.0),
+            (8, 9, -1.0),
+            (9, 10, -1.0),
+        ):
+            direction = [
+                positions[child][axis] - positions[parent][axis]
+                for axis in range(3)
+            ]
+            self.assertAlmostEqual(direction[0] / 5.0, side, places=7)
+            self.assertAlmostEqual(direction[1], 0.0, places=7)
+            self.assertAlmostEqual(direction[2], 0.0, places=7)
+
+        # Shoulders are level and square: same height, same depth, mirrored across the midline.
+        self.assertAlmostEqual(positions[5][1], positions[8][1], places=7)
+        self.assertAlmostEqual(positions[5][2], positions[8][2], places=7)
+        # The head ends up square to the body: every local axis maps onto a world axis.
+        for axis in ((1, 0, 0), (0, 1, 0), (0, 0, 1)):
+            world = mv(rotations[4], axis)
+            self.assertAlmostEqual(max(abs(component) for component in world), 1.0, places=7)
+
+    def test_tpose_uses_lateral_anatomy_hints_and_moves_children_with_parents(self):
+        limbs = [
+            Limb("Root", -1, (0, 0, 0)),
+            Limb("Pelvis", 0, (0, 0, 0), euler=(0, 0.4, 0)),
+            Limb("RightThigh", 1, (0, 0, -2)),
+            Limb("LeftThigh", 1, (0, 0, 2)),
+            Limb("Torso", 1, (0, 10, 0), euler=(0, -0.2, 0)),
+            Limb("RightShoulder", 4, (0, 0, -3)),
+            Limb("LeftShoulder", 4, (0, 0, 3)),
+            Limb("Neck", 4, (0, 5, 0), euler=(0, 0.3, 0)),
+            Limb("Head", 7, (0, 3, 0), euler=(0, -0.6, 0)),
+            Limb("RightForearm", 5, (2, 0, 0)),
+            Limb("LeftForearm", 6, (2, 0, 0)),
+            Limb("LeftFoot", 0, (0, -2, 1)),
+            Limb("RightFoot", 0, (0, -2, -1)),
+        ]
+        foot_toe_hints = {11: (0, 0, 1), 12: (0, 0, 1)}
+        axis_hints = lateral_axis_hints(limbs)
+        self.assertEqual(axis_hints, {1: (3, 2), 4: (6, 5)})
+
+        rotations, positions, info = tpose(
+            limbs,
+            foot_toe_hints=foot_toe_hints,
+            body_axis_hints=axis_hints,
+        )
+
+        self._assert_forward_kinematics(limbs, rotations, positions)
+        for left_child, right_child in axis_hints.values():
+            axis = [
+                positions[left_child][component] - positions[right_child][component]
+                for component in range(3)
+            ]
+            self.assertGreater(axis[0], 0.0)
+            self.assertAlmostEqual(axis[1], 0.0, places=7)
+            self.assertAlmostEqual(axis[2], 0.0, places=7)
+        # Idle lateral axis: Ry(0.4) applied to local +Z, i.e. 90 - 22.9 degrees away from world +X.
+        self.assertAlmostEqual(
+            abs(info["body_yaw_degrees"][1]), 90.0 - math.degrees(0.4), places=5
+        )
+        self.assertIn(8, info["body_yaw_degrees"])
+
+    def test_tpose_straightens_waist_and_untwists_legs(self):
+        limbs = [
+            Limb("Root", -1, (0, 0, 0)),
+            Limb("Waist", 0, (0, 0, 0), euler=(0, 0.3, -1.5)),
+            Limb("LowerRoot", 1, (10, 0, 0)),
+            Limb("RightThigh", 2, (-8, 0, -3), euler=(0, 0.4, 0)),
+            Limb("RightShin", 3, (5, 0, 0)),
+            Limb("LeftThigh", 2, (-8, 0, 3), euler=(0, -0.2, 0.1)),
+            Limb("LeftShin", 5, (5, 0, 0)),
+        ]
+        self.assertEqual(lateral_axis_hints(limbs), {1: (5, 3), 2: (5, 3)})
+
+        rotations, positions, _info = tpose(limbs)
+
+        self._assert_forward_kinematics(limbs, rotations, positions)
+        self.assertAlmostEqual(positions[2][1], -10.0, places=7)
+        self.assertAlmostEqual(positions[3][1], positions[5][1], places=7)
+        self.assertAlmostEqual(positions[3][2], positions[5][2], places=7)
+        for thigh, shin in ((3, 4), (5, 6)):
+            self.assertAlmostEqual(positions[shin][1] - positions[thigh][1], -5.0, places=7)
+            # No twist left: both thighs share one world frame.
+            for row in range(3):
+                for column in range(3):
+                    self.assertAlmostEqual(
+                        rotations[thigh][row][column], rotations[3][row][column], places=7
+                    )
+
+    def test_tpose_aligns_to_foot_toes_and_centers_body_yaw(self):
+        limbs = [
+            Limb("Root", -1, (0, 0, 0)),
+            Limb("Pelvis", 0, (0, 10, 0), euler=(0, 0.4, 0)),
+            Limb("Torso", 1, (0, 10, 0), euler=(0, -0.3, 0)),
+            Limb("Neck", 2, (0, 5, 0), euler=(0, 0.2, 0)),
+            Limb("Head", 3, (0, 4, 0), euler=(0, -0.5, 0)),
+            Limb("LeftFoot", 0, (0, -2, 1)),
+            Limb("RightFoot", 0, (0, -2, -1)),
+        ]
+
+        rotations, _positions, info = tpose(
+            limbs,
+            foot_toe_hints={5: (1, 0, 0), 6: (1, 0, 0)},
+        )
+
+        self.assertAlmostEqual(info["yaw_degrees"], -90.0, places=7)
+        self.assertEqual(set(info["feet_yaw_aligned"]), {5, 6})
+        for index in (5, 6):
+            toe = mv(rotations[index], (1, 0, 0))
+            self.assertAlmostEqual(toe[0], 0.0, places=7)
+            self.assertGreater(toe[2], 0.0)
+            self.assertAlmostEqual(toe[1], 0.0, places=7)
+
+    def test_asset_catalog_finds_scenes_rooms_meshes_and_objects(self):
+        object_prefix = "objects/TEST_OBJECT/"
+        object_entries = {
+            object_prefix + "TEST_OBJECTVtx_000000": next(
+                data for name, data in self.archive.items() if "Vtx_" in name
+            ),
+            object_prefix + "TEST_OBJECT_DL_000000": next(
+                data for name, data in self.archive.items() if "DL_000100" in name
+            ),
+        }
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            archive_path = Path(temporary_directory) / "assets.o2r"
+            with ZipFile(archive_path, "w", ZIP_STORED) as archive_file:
+                for name, data in {**self.archive, **object_entries}.items():
+                    archive_file.writestr(name, data)
+            records = scan_archive_assets(archive_path)
+
+        scene_record = next(
+            record for record in records
+            if record["kind"] == "scene" and record["group"] == self.scene
+        )
+        room_record = next(
+            record for record in records
+            if record["kind"] == "room" and record["group"] == self.scene
+        )
+        mesh_record = next(
+            record for record in records
+            if record["kind"] == "mesh" and record["group"] == self.scene
+        )
+        object_record = next(
+            record for record in records
+            if record["kind"] == "object" and record["group"] == "TEST_OBJECT"
+        )
+        root_name = next(name for name in self.archive if name.endswith("DL_000100"))
+        self.assertEqual(scene_record["display_lists"], [root_name])
+        self.assertEqual(room_record["display_lists"], [root_name])
+        self.assertEqual(mesh_record["display_lists"], [root_name])
+        self.assertEqual(object_record["scope"], "objects")
+
+    def test_asset_catalog_lists_each_skeleton_as_a_character(self):
+        skeleton_entries = _skeleton_fixture()
+        object_prefix = "objects/TEST_SKELETON/"
+        vertex_data = next(
+            data for name, data in self.archive.items() if "Vtx_" in name
+        )
+        display_list = next(
+            data for name, data in self.archive.items() if "DL_000100" in name
+        )
+        entries = {
+            **skeleton_entries,
+            object_prefix + "TEST_SKELETONVtx_000000": vertex_data,
+            # Tagged like a real archive, with no "DL_" in the name.
+            object_prefix + "childDL": display_list[:4] + b"TLDO" + display_list[8:],
+            object_prefix + "otherSkel": next(
+                data for name, data in skeleton_entries.items() if name.endswith("skeleton")
+            ),
+        }
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            archive_path = Path(temporary_directory) / "assets.o2r"
+            with ZipFile(archive_path, "w", ZIP_STORED) as archive_file:
+                for name, data in entries.items():
+                    archive_file.writestr(name, data)
+            records = scan_archive_assets(archive_path)
+
+        characters = [record for record in records if record["kind"] == "character"]
+        self.assertEqual(
+            sorted(record["target_label"] for record in characters),
+            [object_prefix + "otherSkel", object_prefix + "skeleton"],
+        )
+        self.assertTrue(all("/ " in record["label"] for record in characters))
+        static_object = next(record for record in records if record["kind"] == "object")
+        self.assertEqual(static_object["display_lists"], [object_prefix + "childDL"])
+
+    def test_character_parts_attach_to_bones_by_name_and_matrix(self):
+        limb_paths = [
+            f"objects/obj/gHero{part}Limb"
+            for part in ("Root", "Torso", "LeftHand", "RightHand", "Sheath", "Left")
+        ]
+        prefix, parts = limb_part_names(limb_paths)
+        self.assertEqual(prefix, "gHero")
+        self.assertEqual(parts[2], "LeftHand")
+        self.assertEqual(
+            bone_from_name("objects/obj/gHeroLeftHandHoldingSwordDL", limb_paths), 2
+        )
+        self.assertEqual(
+            bone_from_name("objects/obj/gHeroRightHandHoldingShieldDL", limb_paths), 3
+        )
+        self.assertEqual(bone_from_name("objects/obj/gHeroSwordScabbardDL", limb_paths), 4)
+        self.assertEqual(bone_from_name("objects/obj/gHeroMirrorShieldDL", limb_paths), 4)
+        self.assertIsNone(bone_from_name("objects/obj/obj_DL_001234", limb_paths))
+
+        # Slot 1 of the 0x0D matrix table is the second drawn limb.
+        refs = [[0x0D000041, 0x0D000041, 0x0D000001], [None, None, None]]
+        self.assertEqual(bone_from_matrix_refs(refs, (0, 3, 4)), 3)
+        self.assertIsNone(bone_from_matrix_refs([[None, None, None]], (0, 3)))
+
+    def test_attachment_lists_skip_limb_and_called_display_lists(self):
+        def display_list(*called):
+            data = bytes(0x48)
+            for name in called:
+                hashed = crc64(name)
+                data += struct.pack("<IIII", 0x31000000, 0, hashed >> 32, hashed & 0xFFFFFFFF)
+            return data + struct.pack("<II", 0xDF000000, 0)
+
+        prefix = "objects/obj/"
+        lists = {
+            prefix + "gHeroLeftHandDL": display_list(),
+            prefix + "gHeroLeftHandHoldingSwordDL": display_list(prefix + "gHeroBladeDL"),
+            prefix + "gHeroBladeDL": display_list(),
+            prefix + "gVillainHatDL": display_list(),
+        }
+        limb_paths = [prefix + "gHeroRootLimb", prefix + "gHeroLeftHandLimb"]
+        limb_lists = [prefix + "gHeroLeftHandDL"]
+        single = attachment_display_lists(
+            lists, lists.get, limb_paths, limb_lists, single_skeleton=True
+        )
+        self.assertEqual(
+            single, [prefix + "gHeroLeftHandHoldingSwordDL", prefix + "gVillainHatDL"]
+        )
+        shared = attachment_display_lists(
+            lists, lists.get, limb_paths, limb_lists, single_skeleton=False
+        )
+        self.assertEqual(shared, [prefix + "gHeroLeftHandHoldingSwordDL"])
+
+    def _rebuild_root(self, edit, own_matrix=None):
+        root = next(name for name in self.archive if name.endswith("DL_000100"))
+        triangles = original_triangles(self.parsed, root, own_matrix)
+        edited = edit(list(triangles))
+        vertex_path = vertex_resource_path(root)
+        result = rebuild_display_list(
+            root, self.archive[root], self.parsed, edited, vertex_path, bytes(0x40), own_matrix
+        )
+        modified = {**self.archive, root: result.display_list, vertex_path: result.vertices}
+        reparsed = parse_scene(modified, self.scene)
+        return root, triangles, edited, result, reparsed
+
+    def test_character_writer_round_trips_unedited_list(self):
+        root, triangles, _edited, result, reparsed = self._rebuild_root(lambda tris: tris)
+        self.assertEqual(len(display_list_sections(self.archive[root])), 2)
+        self.assertTrue(triangles_equal(original_triangles(reparsed, root, None), triangles))
+        # The called sub-list is untouched and still drawn.
+        self.assertEqual(len(reparsed["faces"]), len(self.parsed["faces"]))
+        self.assertEqual(result.display_list[1], 1)  # IsCustom
+        self.assertEqual(reparsed["diagnostics"]["problems"], {})
+
+    def test_character_writer_applies_moves_deletes_and_bone_changes(self):
+        def edit(triangles):
+            first = triangles[0]
+            moved = Corner((5, 6, 7), first.corners[0].st, first.corners[0].rgba,
+                           limb_matrix_ref(9))
+            triangles[0] = Triangle((moved,) + first.corners[1:], first.material,
+                                    first.source_offset)
+            del triangles[-1]
+            return triangles
+
+        root, _triangles, edited, _result, reparsed = self._rebuild_root(edit)
+        again = original_triangles(reparsed, root, None)
+        self.assertEqual(len(again), len(edited))
+        self.assertTrue(triangles_equal(again, edited))
+        refs = [ref for face_refs in reparsed["face_vertex_matrix_refs"] for ref in face_refs]
+        self.assertIn(limb_matrix_ref(9), refs)
+
+    def test_character_writer_folds_own_matrix_into_the_implicit_one(self):
+        # The fixture's first matrix load is slot 7; as the list's own matrix it
+        # is already loaded by the game, so the writer drops that reload.
+        own = limb_matrix_ref(7)
+
+        def edit(triangles):
+            # Corners on the implicit (own) matrix after bone-weighted corners.
+            plain = [
+                Triangle(tuple(Corner(c.position, c.st, c.rgba, None) for c in t.corners),
+                         t.material, t.source_offset)
+                for t in triangles
+            ]
+            return triangles + plain
+
+        root, _triangles, edited, result, reparsed = self._rebuild_root(edit, own)
+        self.assertNotIn(struct.pack("<II", 0xDA380003, own), result.display_list)
+        self.assertIn(struct.pack("<II", 0xDA380003, limb_matrix_ref(8)), result.display_list)
+        self.assertTrue(triangles_equal(original_triangles(reparsed, root, own), edited))
+
+    def test_character_writer_refuses_materials_the_list_does_not_draw(self):
+        def edit(triangles):
+            first = triangles[0]
+            return [Triangle(first.corners, ("objects/x/otherTex",) + first.material[1:])]
+
+        with self.assertRaisesRegex(ValueError, "not drawn by this part"):
+            self._rebuild_root(edit)
+
+    def test_character_writer_draws_new_materials_and_restores_state(self):
+        root = next(name for name in self.archive if name.endswith("DL_000100"))
+        texture_path = root.rsplit("/", 1)[0] + "/shipTex_TEST"
+        width, height = virtual_texture_size(256, 128)
+        self.assertEqual((width, height), (32, 16))
+        image = bytes((10, 20, 30, 255)) * (256 * 128)
+        archive = {**self.archive, texture_path: encode_new_texture(width, height, 256, 128, image)}
+        triangles = original_triangles(self.parsed, root, None)
+        key = new_material_key(texture_path, triangles[0].material[3])
+        self.assertTrue(is_new_material(key))
+        self.assertFalse(is_new_material(triangles[0].material))
+        new = Triangle(triangles[0].corners, key)
+        vertex_path = vertex_resource_path(root)
+        result = rebuild_display_list(
+            root, archive[root], self.parsed, triangles + [new], vertex_path, bytes(0x40), None,
+            new_textures={texture_path: (width, height)},
+        )
+        modified = {**archive, root: result.display_list, vertex_path: result.vertices}
+        reparsed = parse_scene(modified, self.scene)
+        textures = [reparsed["materials"][face[3]]["texture_path"] for face in reparsed["faces"]]
+        self.assertIn(texture_path, textures)
+        self.assertEqual(len(reparsed["faces"]), len(self.parsed["faces"]) + 1)
+        # Original faces keep their materials; the list's last texture is loaded again after.
+        again = [t for t in original_triangles(reparsed, root, None) if not t.material[0] == texture_path]
+        self.assertTrue(triangles_equal(again, triangles))
+        body = result.display_list
+        self.assertGreater(body.rfind(struct.pack("<I", crc64(self.parsed["materials"][0]["texture_path"]) >> 32)),
+                           body.rfind(struct.pack("<I", crc64(texture_path) >> 32)))
+        info = parse_texture_resource(archive[texture_path])
+        self.assertEqual((info["h_byte_scale"], info["v_pixel_scale"]), (256 * 4 / (32 * 2), 128 / 16))
+
+    def test_normal_animation_decodes_static_and_animated_values(self):
+        # Two limbs: indices point at a static value (< limit) or a per-frame run.
+        values = [0, 100, 0, 0x4000, 10, 20, 30]  # static: 0..3; animated run starts at 4
+        indices = [(0, 1, 2), (0, 3, 0), (4, 0, 0)]
+        payload = (
+            struct.pack("<I", 0) + struct.pack("<h", 3)
+            + struct.pack("<I", len(values)) + struct.pack(f"<{len(values)}h", *values)
+            + struct.pack("<I", len(indices)) + b"".join(struct.pack("<HHH", *t) for t in indices)
+            + struct.pack("<H", 4)
+        )
+        header = bytearray(0x40)
+        header[4:8] = b"MNAO"
+        archive = {"objects/obj/gThingAnim": bytes(header) + payload}
+        animation = parse_animation(archive, "objects/obj/gThingAnim", 2)
+        self.assertEqual(len(animation.frames), 3)
+        self.assertEqual(animation.frames[0][0], (0, 100, 0))
+        self.assertEqual(animation.frames[2][1][0], (0, 0x4000, 0))
+        self.assertEqual([frame[1][1][0] for frame in animation.frames], [10, 20, 30])
+        with self.assertRaisesRegex(ValueError, "animates 2 limbs"):
+            parse_animation(archive, "objects/obj/gThingAnim", 3)
+
+        skeleton = Skeleton(
+            "objects/obj/gThingSkel", 0, 1,
+            (
+                SkeletonLimb("objects/obj/gRootLimb", 1, (0, 0, 0), 1, 0xFF, ()),
+                SkeletonLimb("objects/obj/gArmLimb", 1, (100, 0, 0), 0xFF, 0xFF, ()),
+            ),
+            (None, 0),
+        )
+        # Root turned 90 degrees about Y carries the child from +X to -Z.
+        frame = ((0, 100, 0), ((0, 0x4000, 0), (0, 0, 0)))
+        _rotations, positions = frame_pose(skeleton, frame, "ZYX")
+        self.assertEqual([round(v, 6) for v in positions[0]], [0, 100, 0])
+        self.assertEqual([round(v, 6) + 0.0 for v in positions[1]], [0.0, 100.0, -100.0])
+
+    def test_parser_resolves_runtime_eye_and_mouth_segments(self):
+        prefix = "objects/TEST_FACE/"
+        vertex_name = prefix + "TEST_FACEVtx_000000"
+        display_list = prefix + "gFaceHeadDL"
+
+        def texture(width, height):
+            data = bytearray(_texture_file(2, width, height))
+            data[4:8] = b"XETO"
+            return bytes(data)
+
+        vertex_hash = crc64(vertex_name)
+        commands = (
+            struct.pack("<II", 0xFD100000, 0x08000001)
+            + struct.pack("<IIII", 0x32000000 | (3 << 12) | (3 << 1), 0,
+                          vertex_hash >> 32, vertex_hash & 0xFFFFFFFF)
+            + struct.pack("<II", 0x05000000 | (0 << 16) | (2 << 8) | 4, 0)
+            + struct.pack("<II", 0xDF000000, 0)
+        )
+        archive = {
+            vertex_name: bytes(0x40) + struct.pack("<II", 0x19, 3) + b"".join(
+                _vertex_record(i, point)
+                for i, point in enumerate([(0, 0, 0), (10, 0, 0), (0, 10, 0)])
+            ),
+            prefix + "gFaceEyesClosedTex": texture(16, 8),
+            prefix + "gFaceEyesOpenTex": texture(16, 8),
+            prefix + "gFaceMouthClosedTex": texture(8, 8),
+            display_list: bytes(0x48) + commands,
+        }
+        parsed = parse_scene(
+            archive, "TEST_FACE", resource_folder="objects", display_lists=[display_list]
+        )
+        material = parsed["materials"][parsed["faces"][0][3]]
+        self.assertEqual(material["segment"], 8)
+        self.assertEqual(material["texture_path"], prefix + "gFaceEyesOpenTex")
+        self.assertEqual((material["w"], material["h"]), (16, 8))
+
+    def test_test2_untouched_and_patch_rebuild_scenarios(self):
+        untouched = write_back_scene(
+            self.archive, self.parsed, [_original_mesh(self.parsed)], dry_run=True
+        )
+        self.assertEqual(untouched.stats["triangles_deleted"], 0)
+        self.assertEqual(untouched.stats["vertices_moved"], 0)
+        self.assertEqual(untouched.stats["triangles_added"], 0)
+        self.assertFalse(untouched.modifications)
+
+        vertex_values = self.parsed["vertices"]
+        positions = [tuple(vertex[:3]) for vertex in vertex_values]
+        raw_uv = [tuple(vertex[3:5]) for vertex in vertex_values]
+        specs = [(index, position) for index, position in enumerate(positions) if index != 5]
+        specs = [
+            (index, (position[0] + 50, position[1], position[2]) if index == 3 else position)
+            for index, position in specs
+        ]
+        remap = {orig_index: index for index, (orig_index, _position) in enumerate(specs)}
+        first_new = len(specs)
+        specs.extend([(5, (50, 0, 50)), (0, (50, 30, 50))])
+        polygons = [
+            ([remap[0], remap[1], remap[2]], 0, [raw_uv[i] for i in (0, 1, 2)]),
+            ([remap[2], remap[3], remap[4]], 0, [raw_uv[i] for i in (2, 3, 4)]),
+            ([remap[6], remap[8], remap[7]], 1, [raw_uv[i] for i in (6, 8, 7)]),
+            ([remap[0], remap[1], first_new], 1, [raw_uv[0], raw_uv[1], (25, 25)]),
+            ([remap[1], first_new + 1, first_new], 1, [(999, 999), (40, 40), (25, 25)]),
+            ([remap[0], remap[1], first_new + 1], 0, [raw_uv[0], raw_uv[1], (40, 40)]),
+            ([remap[0], remap[1], remap[3], remap[2]], 1, [raw_uv[i] for i in (0, 1, 3, 2)]),
+        ]
+        edited_mesh = _make_mesh(self.parsed, specs, polygons)
+        edited = write_back_scene(
+            self.archive, self.parsed, [edited_mesh], dry_run=False, force=True
+        )
+        self.assertEqual(edited.stats["triangles_deleted"], 3)
+        self.assertEqual(edited.stats["triangles_added"], 4)
+        self.assertEqual(edited.stats["vertices_moved"], 1)
+        self.assertEqual(edited.stats["vertices_added"], 3)
+        self.assertGreaterEqual(edited.stats["texture_switches_copied"], 1)
+        reparsed = parse_scene(_merge(self.archive, edited.modifications), self.scene)
+        actual = Counter()
+        for a, b, c, material_index in reparsed["faces"]:
+            if a == b or b == c or a == c:
+                continue
+            points = [tuple(reparsed["vertices"][index][:3]) for index in (a, b, c)]
+            actual[(_canonical_points(points), material_index)] += 1
+        expected = Counter({
+            (_canonical_points([positions[0], positions[1], positions[2]]), 0): 1,
+            (_canonical_points([positions[2], (positions[3][0] + 50, positions[3][1], positions[3][2]), positions[4]]), 0): 1,
+            (_canonical_points([positions[6], positions[8], positions[7]]), 1): 1,
+            (_canonical_points([positions[0], positions[1], (50, 0, 50)]), 1): 1,
+            (_canonical_points([positions[1], (50, 30, 50), (50, 0, 50)]), 1): 1,
+            (_canonical_points([positions[0], positions[1], (50, 30, 50)]), 0): 1,
+        })
+        self.assertEqual(actual, expected)
+
+        rebuilt = write_back_scene(
+            self.archive, self.parsed, [edited_mesh], rebuild=True, dry_run=True
+        )
+        self.assertEqual(rebuilt.stats["triangles_deleted"], 5)
+        self.assertGreaterEqual(rebuilt.stats["triangles_added"], 4)
+
+    def test_test2_blocks_rebuild_that_would_leave_holes(self):
+        values = self.parsed["vertices"]
+        specs = [(0, tuple(values[index][:3])) for index in (6, 7, 8)]
+        specs.append((0, (350, 20, 50)))
+        polygons = [
+            ([0, 1, 2], 1, [tuple(values[index][3:5]) for index in (6, 7, 8)]),
+            ([0, 1, 3, 2], 1, [tuple(values[index][3:5]) for index in (6, 7, 8, 6)]),
+            ([1, 2, 3, 0], 1, [tuple(values[index][3:5]) for index in (7, 8, 6, 7)]),
+        ]
+        mesh = _make_mesh(self.parsed, specs, polygons)
+        result = write_back_scene(
+            self.archive, self.parsed, [mesh], rebuild=True, dry_run=False
+        )
+        self.assertTrue(result.blocked)
+        self.assertTrue(any("WOULD LEAVE HOLES" in line for line in result.lines))
+        self.assertFalse(result.written)
+
+    def test_test2_called_list_rebuild_and_texture_switch(self):
+        values = self.parsed["vertices"]
+        positions = [tuple(vertex[:3]) for vertex in values]
+        uvs = [tuple(vertex[3:5]) for vertex in values]
+
+        root_specs = [(index, positions[index]) for index in range(6)]
+        root_polygons = [
+            (
+                tuple(face[:3]),
+                face[3],
+                [uvs[index] for index in face[:3]],
+            )
+            for face in self.parsed["faces"][:4]
+        ]
+        root_mesh = _make_mesh(self.parsed, root_specs, root_polygons)
+        sub_specs = [
+            (6, positions[6]), (7, positions[7]), (8, positions[8]), (7, (350, 20, 50))
+        ]
+        sub_polygons = [
+            ([0, 1, 2], 1, [uvs[6], uvs[7], uvs[8]]),
+            ([0, 1, 3], 1, [uvs[6], uvs[7], (30, 30)]),
+            ([1, 2, 3], 1, [uvs[7], uvs[8], (30, 30)]),
+            ([0, 2, 3], 0, [uvs[6], uvs[8], (30, 30)]),
+        ]
+        sub_mesh = _make_mesh(
+            self.parsed, sub_specs, sub_polygons, name="Z2_TEST_room_00DL_000200.001"
+        )
+        called_list = write_back_scene(
+            self.archive, self.parsed, [root_mesh, sub_mesh], dry_run=False, force=True
+        )
+        self.assertEqual(called_list.stats["triangles_deleted"], 0)
+        self.assertEqual(called_list.stats["triangles_added"], 3)
+        self.assertEqual(called_list.stats["vertices_added"], 1)
+        reparsed = parse_scene(_merge(self.archive, called_list.modifications), self.scene)
+        self.assertEqual(len([face for face in reparsed["faces"] if len(set(face[:3])) > 1]), 8)
+
+        rebuild_specs = [
+            (0, positions[6]), (0, positions[7]), (0, positions[8]), (0, (350, 20, 50))
+        ]
+        rebuild_polygons = [
+            ([0, 1, 2], 1, [uvs[6], uvs[7], uvs[8]]),
+            ([0, 1, 3], 1, [uvs[6], uvs[7], (30, 30)]),
+        ]
+        rebuilt = write_back_scene(
+            self.archive,
+            self.parsed,
+            [_make_mesh(self.parsed, rebuild_specs, rebuild_polygons)],
+            rebuild=True,
+            dry_run=False,
+        )
+        self.assertEqual(rebuilt.stats["triangles_deleted"], 5)
+        self.assertEqual(rebuilt.stats["triangles_added"], 2)
+        self.assertEqual(rebuilt.stats["vertices_added"], 4)
+        self.assertFalse(rebuilt.stats["holes"])
+
+        switch_specs = [
+            (0, positions[0]), (0, positions[1]), (0, positions[2]),
+            (0, positions[6]), (0, positions[7]), (0, positions[8]),
+        ]
+        switch_polygons = [
+            ([0, 1, 2], 0, [uvs[0], uvs[1], uvs[2]]),
+            ([3, 4, 5], 1, [uvs[6], uvs[7], uvs[8]]),
+            ([0, 2, 1], 0, [uvs[0], uvs[2], uvs[1]]),
+        ]
+        switched = write_back_scene(
+            self.archive,
+            self.parsed,
+            [_make_mesh(self.parsed, switch_specs, switch_polygons)],
+            rebuild=True,
+            dry_run=False,
+        )
+        self.assertEqual(switched.stats["texture_switches_copied"], 2)
+        self.assertEqual(switched.stats["triangles_added"], 3)
+        reparsed = parse_scene(_merge(self.archive, switched.modifications), self.scene)
+        live_faces = [
+            face for face in reparsed["faces"]
+            if len(set(face[:3])) > 1
+        ]
+        self.assertEqual(len(live_faces), 3)
+
+    def test_test_col_roundtrip_and_collision_edits(self):
+        original_vertices = [
+            (0, 0, 0), (100, 0, 0), (100, 0, 100), (0, 0, 100),
+            (0, 50, 0), (100, 50, 0), (100, 50, 100), (0, 50, 100),
+        ]
+        quads = [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]
+        polygons = []
+        for quad_index, quad in enumerate(quads):
+            for triangle in ((quad[0], quad[1], quad[2]), (quad[0], quad[2], quad[3])):
+                normal, distance = _plane(*(original_vertices[index] for index in triangle))
+                index = len(polygons)
+                a = triangle[0] | ((1 if index == 3 else 0) << 13)
+                b = triangle[1] | ((4 if index == 5 else 0) << 13)
+                polygons.append((quad_index % 2, a, b, triangle[2], *normal, distance))
+        tail = (
+            struct.pack("<I", 2) + struct.pack("<2I", 0x1234, 0x5678)
+            + struct.pack("<2I", 0x9ABC, 0xDEF0) + struct.pack("<I", 1)
+            + struct.pack("<HhI", 1, 2, 0) + struct.pack("<I", 0)
+            + struct.pack("<I", 2)
+            + struct.pack("<5hI", 1, 2, 3, 4, 5, 6)
+            + struct.pack("<5hI", 7, 8, 9, 10, 11, 12)
+            + b"TAIL"
+        )
+        binary = (
+            b"HDR_" * 16 + struct.pack("<6h", 0, 0, 0, 100, 50, 100)
+            + struct.pack("<I", len(original_vertices))
+            + b"".join(struct.pack("<3h", *point) for point in original_vertices)
+            + struct.pack("<I", len(polygons))
+            + b"".join(struct.pack("<4H3hh", *polygon) for polygon in polygons)
+            + tail
+        )
+        with self.assertRaisesRegex(ValueError, "water boxes"):
+            parse_collision_header(binary[:-18])
+        original = parse_collision_header(binary)
+        triangles = [polygon.vertex_indices() for polygon in original.polygons]
+        surface_types = [polygon.surface_type for polygon in original.polygons]
+        flags = [
+            polygon.flags()[0] | (polygon.flags()[1] << 3) | (polygon.flags()[2] << 6)
+            for polygon in original.polygons
+        ]
+        round_trip, round_stats = build_collision_from_mesh_with_stats(
+            original_vertices, triangles, surface_types, flags, original
+        )
+        self.assertEqual(round_stats["used_fallback"], 0)
+        self.assertEqual(
+            round_trip.surface_types, original.surface_types
+        )
+        self.assertEqual(round_trip.camera_data, original.camera_data)
+        self.assertEqual(round_trip.camera_positions, original.camera_positions)
+        self.assertEqual(round_trip.water_boxes, original.water_boxes)
+        self.assertEqual(len(original.water_boxes), 2)
+        self.assertEqual(original.tail_bytes, b"TAIL")
+        self.assertEqual(round_trip.tail_bytes, original.tail_bytes)
+        self.assertEqual(len(round_trip.vertices), 8)
+        self.assertEqual(round_trip.bounds_min, (-50, -50, -50))
+        self.assertEqual(round_trip.bounds_max, (150, 100, 150))
+
+        edited_vertices = original_vertices + [(50, 25, 50), (150, 25, 50), (100, 25, 0), (100, 25, 100)]
+        edited_triangles = triangles[1:] + [(8, 9, 10), (8, 9, 11), (8, 9, 10, 11), (8, 8, 9)]
+        edited_types = surface_types[1:] + [None, 1, 0, 0]
+        edited_flags = flags[1:] + [0, 0, 0, 0]
+        edited, stats = build_collision_from_mesh_with_stats(
+            edited_vertices, edited_triangles, edited_types, edited_flags, original
+        )
+        self.assertEqual(len(edited.polygons), len(polygons) - 1 + 2)
+        self.assertEqual(stats["used_fallback"], 1)
+        self.assertEqual(stats["nontri"], 1)
+        self.assertEqual(stats["dropped_degenerate"], 1)
+        self.assertEqual(edited.tail_bytes, original.tail_bytes)
+        self.assertLessEqual(edited.bounds_min[0], 0)
+        self.assertGreaterEqual(edited.bounds_max[0], 150)
+        for polygon in edited.polygons:
+            points = [edited.vertices[index].to_tuple() for index in polygon.vertex_indices()]
+            normal, distance = _plane(*points)
+            self.assertEqual((polygon.nx, polygon.ny, polygon.nz), normal)
+            self.assertEqual(polygon.dist, distance)
+
+
+if __name__ == "__main__":
+    unittest.main()
