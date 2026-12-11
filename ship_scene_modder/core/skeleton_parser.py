@@ -475,41 +475,47 @@ def parse_skeleton_rest_pose(
         ):
             animation_entries.append((path, data))
 
-    idle_entries = [entry for entry in animation_entries if "IdleAnim" in entry[0]]
-    using_shared_idle = False
-    if idle_entries:
-        anim_path, _anim_data = idle_entries[0]
-    elif object_prefix in {
-        "objects/object_link_child/",
-        "objects/object_link_nuts/",
-    }:
-        anim_path = "objects/gameplay_keep/gPlayerAnim_Link_m_wait"
-        if _read_entry(archive, anim_path) is None:
-            raise ValueError(f"Missing shared Link idle animation resource: {anim_path}")
-        using_shared_idle = True
-    elif animation_entries:
-        anim_path = animation_entries[0][0]
-    else:
+    # Candidates, best first: the object's idle animations, the shared Link idle for the
+    # player objects, then any other animation of the object.
+    candidates = [path for path, _data in animation_entries if "IdleAnim" in path]
+    shared_idle = None
+    if object_prefix in {"objects/object_link_child/", "objects/object_link_nuts/"} and not candidates:
+        shared_idle = "objects/gameplay_keep/gPlayerAnim_Link_m_wait"
+        if _read_entry(archive, shared_idle) is None:
+            raise ValueError(f"Missing shared Link idle animation resource: {shared_idle}")
+        candidates.append(shared_idle)
+    candidates += sorted(path for path, _data in animation_entries if path not in candidates)
+
+    anim_frame = None
+    for anim_path in candidates:
+        try:
+            # Player and normal animations alike; the first that fits the skeleton wins.
+            if animation_type(_read_entry(archive, anim_path)) == ANIMATION_LINK:
+                anim_frame = parse_player_animation_frame(
+                    archive, anim_path, len(skeleton.limbs), frame_index=0
+                )
+                root_translation, rotations = anim_frame.root_translation, anim_frame.rotations
+            else:
+                root_translation, rotations = parse_animation(
+                    archive, anim_path, len(skeleton.limbs)
+                ).frames[0]
+        except (ValueError, struct.error) as exc:
+            if anim_path == shared_idle:
+                raise ValueError(
+                    f"Could not parse shared Link idle animation {anim_path}: {exc}"
+                ) from exc
+            continue
+        anim_frame = True
+        break
+    if anim_frame is None:
         return ()
 
-    try:
-        anim_frame = parse_player_animation_frame(
-            archive, anim_path, len(skeleton.limbs), frame_index=0
-        )
-    except (ValueError, struct.error) as exc:
-        if using_shared_idle:
-            raise ValueError(
-                f"Could not parse shared Link idle animation {anim_path}: {exc}"
-            ) from exc
-        return ()
-
-    # Convert from game format: root_translation (3 int16), then limb_count rotations (3 int16 each)
     # Animation values are in units of π/32768 radians
     SCALE = 3.141592653589793 / 32768.0
 
-    root_trans = tuple(v * 1.0 for v in anim_frame.root_translation)  # game units
+    root_trans = tuple(v * 1.0 for v in root_translation)  # game units
     limb_rots = tuple(
-        tuple(v * SCALE for v in rot) for rot in anim_frame.rotations
+        tuple(v * SCALE for v in rot) for rot in rotations
     )
 
     # Ensure we have exactly limb_count + 1 entries (root + each limb)

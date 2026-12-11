@@ -129,7 +129,9 @@ candidates (`segment_textures`).
 ### Import (`operators/op_import_scene.py`)
 
 - Scenes: one visual collection plus `<SCENE>_Collision` (materials `col_type_NN`, face attribute `col_flags`).
-- Characters: an armature in a generated T-pose (`core/tpose_retarget.py`, from the idle frame), one object per limb
+- Characters: an armature in a generated T-pose (`core/tpose_retarget.py`, from frame 0 of the object's idle
+  animation, player or normal format; limbs without a recognised role keep that idle rotation). Facing comes from the
+  named Left/Right upper arms and thighs, then the toes; with neither, the game's own +Z forward. One object per limb
   deformed by vertex groups, a hidden `…_Attachments` collection (parts not referenced by limbs, placed by name, then
   by their matrix loads, then on the root; `core/character_parts.py`) and a hidden `…_FarLOD` collection.
 - Stored for export: pose matrices, bone names and matrix-slot order on the armature; per face `ship_src_dl` and
@@ -229,9 +231,19 @@ New moving bones (`operators/op_moving_bones.py`, engine `mm/2s2h/ExtraBones/` o
 branch): growing the real skeleton would overflow fixed joint buffers on stock 2S2H (`PLAYER_LIMB_BUF_SIZE`), so new
 bones live in companion Blob resources. `<skeleton>_extra` ("XBN1": count; per bone s16 parent (>= 0 game limb,
 < 0 new bone -(p+1), parents first), s16 position[3], s16 rest rotation[3], u32-prefixed display-list path) and
-`<animation>_extra` ("XBA1": u16 bones, u16 frames, s16 rotation[frame][bone][3]). The engine hooks
-`SkelAnime_DrawFlexLod`: matrix slots grow to `dListCount + new bones` (new slots after the originals), and new bones
-are drawn after their parent limb using the SkelAnime inside the actor (animation path + `curFrame`, lerped).
+`<animation>_extra` ("XBA1": u16 bones, u16 frames, s16 rotation[frame][bone][3]). The rest rotation is the
+artist's saved resting pose (`Bone["ship_resting_pose"]`, a pose quaternion; `MovingBones.resting`), held in
+animations without data.
+
+Engine: every `SkelAnime_Init*` records its skeleton path (`ExtraBones_RegisterSkelAnime`; 2S2H's own registry only
+holds Player). New-bone rotations are kept per frame-table pointer and follow the game's own pose operations:
+`SkelAnime_GetFrameData` and `AnimTaskQueue_AddLoadPlayerFrame` (load the animation's `_extra` frame, or rest),
+`SkelAnime_InterpFrameTable` (blend; a side without data counts as rest), `SkelAnime_CopyFrameTable`,
+`CopyFrameTableTrue/False` and the player `AnimTask_Copy`/`CopyUsingMap(Inverted)` (each new bone follows its game
+ancestor's map entry). Every SkelAnime draw (Lod, FlexLod, Opa, FlexOpa, TransformFlexOpa, Draw, DrawFlex) calls
+`ExtraBones_Begin` with the table being drawn and draws new bones after their parent limb. Flexible skeletons get
+`dListCount + new bones` matrix slots; rigid skeletons get a table the engine fills (one slot per limb, by limb
+number, then the new bones) with segment 0x0D pointed at it, so the exporter uses slot = limb number there.
 Exporter: bones with `Bone.ship_moves`; a new bone's frame takes its parent's orientation (rest rotation 0, keeping
 animated angles away from gimbal lock); new (non-imported) objects become one display list per owning new bone,
 rebuilt from a template part list with every vertex on an explicit 0x0D slot.
@@ -245,8 +257,8 @@ byte-for-byte, and gives untyped faces the type of the nearest original face of 
 
 | Area | Status |
 |---|---|
-| Unit tests | 45 passing. |
-| New moving bones | In the game: a two-bone checker tail on Human Link's waist draws, follows the hips and swings in the idle (Artist Hub engine). Blender: new-bone poses rebuilt from the exported values match within 0.009 BU. |
+| Unit tests | 46 passing. |
+| New moving bones | In the game: Human Link's tail (resting pose, smooth idle/walk/run blends), Bomber kid and Business Scrub tails (flexible skeletons), Mad Scrub snout horn (rigid skeleton). Blender: new-bone poses rebuilt from the exported values match within 0.009 BU. |
 | Catalog scan of the full base archive | 101 scenes, 298 rooms, 214 characters, 278 objects, 7,358 meshes. |
 | UV round trip | All textured vertex uses exact. |
 | Character writer | All 181 display lists of the five Link objects rebuild and re-parse to identical triangles. |

@@ -241,7 +241,12 @@ def moving_bone_modifications(context, archive, scene, skeleton, armature, colle
     if not moving:
         return {}, [], set(), set()
     game_count = len(moving.game_names)
-    display_list_count = max(skeleton.display_list_count, len(slot_of))
+    # Flexible skeletons: one slot per limb that draws; rigid ones: one per limb (the
+    # engine's own table). The new bones' slots follow.
+    if skeleton.skeleton_type == 1:
+        display_list_count = max(skeleton.display_list_count, len(slot_of))
+    else:
+        display_list_count = len(skeleton.limbs)
 
     def slot(index):
         if moving.is_moving(index):

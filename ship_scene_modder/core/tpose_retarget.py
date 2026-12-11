@@ -340,6 +340,30 @@ def lateral_axis_hints(limbs, roles=None):
     return hints
 
 
+def _facing_from_sides(limbs, roles, idle_positions):
+    """Horizontal forward direction from named left/right limb pairs, or None.
+
+    Game models have +X on the character's left, +Y up and +Z forward, so forward is
+    (left minus right) x up. Shoulders and thighs are named Left/Right on almost every
+    character, which makes this sturdier than the toes (a foot can be heavier at the heel)."""
+    lateral = [0.0, 0.0, 0.0]
+    used = 0
+    for wanted in ("upperarm", "thigh"):
+        left = [i for i, limb in enumerate(limbs) if roles[i] == wanted and _side_sign(limb.name) == 1.0]
+        right = [i for i, limb in enumerate(limbs) if roles[i] == wanted and _side_sign(limb.name) == -1.0]
+        if len(left) == 1 and len(right) == 1:
+            vector = sub(idle_positions[left[0]], idle_positions[right[0]])
+            vector[1] = 0.0
+            if length(vector) > 1e-6:
+                lateral = add(lateral, unit(vector))
+                used += 1
+    if used == 0 or length(lateral) < 0.5 * used:
+        return None
+    forward = cross(lateral, _UP)
+    forward[1] = 0.0
+    return unit(forward) if length(forward) > 1e-9 else None
+
+
 def _facing_from_feet(roles, idle_rotations, foot_toe_hints):
     """Horizontal direction the toes point in the idle pose, or None when it cannot be told.
 
@@ -481,7 +505,9 @@ def tpose(
     if not align_facing:
         body_axis_hints = {}
 
-    facing = _facing_from_feet(roles, idle_rotations, foot_toe_hints)
+    facing = _facing_from_sides(limbs, roles, idle_positions)
+    if facing is None:
+        facing = _facing_from_feet(roles, idle_rotations, foot_toe_hints)
     yaw = math.atan2(-facing[0], facing[2]) if align_facing and facing is not None else 0.0
     turn = _rot_y(yaw)
 
@@ -594,7 +620,9 @@ def tpose(
             down_axis = _snap_axis(rotations[index], _DOWN, min_dot=0.0)
             toe = mv(rotations[index], foot_toe_hints[index]) if index in foot_toe_hints else list(_FORWARD)
             toe[1] = 0.0
-            if length(toe) < 1e-9:
+            # The toe centroid only picks the axis; a heel-heavy foot can put it behind the
+            # ankle, and the foot must not be turned round.
+            if length(toe) < 1e-9 or dot(toe, _FORWARD) < 0.0:
                 toe = list(_FORWARD)
             forward_axis = _snap_axis(rotations[index], toe, min_dot=0.0, exclude=down_axis)
             if down_axis is None or forward_axis is None:

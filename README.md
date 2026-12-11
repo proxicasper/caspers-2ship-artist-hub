@@ -280,14 +280,14 @@ Good to know:
 - The game's skeleton and animations stay unchanged; the new bones live in extra files next to them.
 - New bones blend between animations like the rest of the body, and on Link they follow the upper-body animation
   he uses while holding items when they hang from his upper body.
-- New moving bones work on Link (all forms) so far.
+- New moving bones work on any character with a standard skeleton (Link and the NPCs and enemies alike). Characters
+  the game draws with its own code instead of a skeleton (such as treasure chests) can't have them.
 
 ## Not supported (yet)
 
 What's planned is in the [roadmap](ROADMAP.md).
 
 - Removing bones, and adding brand-new animations (you can replace existing ones).
-- New moving bones on characters other than Link.
 - Characters built from "skin" or "curve" limbs (3 of 214 skeletons, including Epona); they're marked unsupported in
   the list.
 - Vertices blended between bones (each vertex follows one bone).

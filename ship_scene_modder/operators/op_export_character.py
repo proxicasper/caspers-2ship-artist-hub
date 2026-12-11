@@ -42,7 +42,7 @@ from ..core.character_writer import (
     vertex_resource_path,
 )
 from ..core.bone_helpers import game_parent_indices, helper_bone_map
-from .op_moving_bones import moving_bone_modifications
+from .op_moving_bones import moving_bone_modifications, moving_bone_names
 from ..core.crc64 import crc64
 from ..core.f3d_parser import parse_scene
 from ..core.skeleton_parser import limb_with_translation
@@ -426,9 +426,17 @@ def character_modifications(context, archive, scene, skeleton, collection_name):
     # The mesh is un-posed relative to the moved joints, so the game shows it where it
     # sits in Blender.
     pose_inverse = [matrix.inverted() for matrix in pose_matrices]
-    slot_of = {
-        limb: slot for slot, limb in enumerate(armature["ship_matrix_limb_order"])
-    }
+    if skeleton.skeleton_type == 1:
+        slot_of = {
+            limb: slot for slot, limb in enumerate(armature["ship_matrix_limb_order"])
+        }
+    elif moving_bone_names(armature):
+        # Rigid skeletons have no limb-matrix table in the game. With new moving bones the
+        # Artist Hub engine makes one: a slot per limb, by limb number, then the new bones.
+        slot_of = {limb: limb for limb in range(len(skeleton.limbs))}
+    else:
+        # Without one, every vertex follows its own part's bone.
+        slot_of = {}
     bone_index = {name: index for index, name in enumerate(armature["ship_bone_names"])}
     helpers = helper_bones(armature)
     bone_index.update(helpers)

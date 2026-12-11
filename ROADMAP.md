@@ -22,7 +22,9 @@ but the order can change. Ideas and help are welcome; see [CONTRIBUTING.md](CONT
   game's. Verified in the game.
 - Longer or shorter bones: move a character's joints and every animation follows. Verified in the game.
 - Helper bones: add control, IK and weighting bones to a character's rig; they're merged away on export.
-- New moving bones on Link (tails, ears, extra joints), drawn by the Artist Hub engine. Verified in the game.
+- New moving bones (tails, ears, extra joints) on Link and other characters, with a resting pose, blending between
+  animations and Link's upper-body animations; drawn by the Artist Hub engine. Verified in the game.
+- Characters other than Link import standing in their own idle pose, facing forward.
 - Scene visual and collision export.
 - Project folders, a progress bar while importing, and an export confirmation.
 
@@ -34,8 +36,6 @@ but the order can change. Ideas and help are welcome; see [CONTRIBUTING.md](CONT
 
 ## Later
 
-- New moving bones on other characters, blending them between animations, and following Link's upper-body
-  animations.
 - Characters built from "skin" or "curve" limbs (such as Epona).
 - Vertices blended between two bones.
 - Collision water boxes and camera data.

@@ -932,11 +932,32 @@ class ReferencePipelineTests(unittest.TestCase):
             self.assertGreater(axis[0], 0.0)
             self.assertAlmostEqual(axis[1], 0.0, places=7)
             self.assertAlmostEqual(axis[2], 0.0, places=7)
-        # Idle lateral axis: Ry(0.4) applied to local +Z, i.e. 90 - 22.9 degrees away from world +X.
-        self.assertAlmostEqual(
-            abs(info["body_yaw_degrees"][1]), 90.0 - math.degrees(0.4), places=5
-        )
+        # The whole body is first turned by the averaged thigh and shoulder axes (pelvis Ry(0.4),
+        # torso Ry(0.4 - 0.2)); the pelvis then only needs the remaining 0.1 rad.
+        self.assertAlmostEqual(abs(info["body_yaw_degrees"][1]), math.degrees(0.1), places=5)
         self.assertIn(8, info["body_yaw_degrees"])
+
+    def test_tpose_facing_prefers_left_right_limbs_over_heel_heavy_feet(self):
+        # Facing +Z (left limbs at +X), but the feet's vertex centroids sit behind the ankles.
+        limbs = [
+            Limb("Root", -1, (0, 0, 0)),
+            Limb("Body", 0, (0, 10, 0)),
+            Limb("LeftUpperArm", 1, (3, 0, 0)),
+            Limb("RightUpperArm", 1, (-3, 0, 0)),
+            Limb("LeftThigh", 0, (1, 0, 0)),
+            Limb("LeftFoot", 4, (0, -5, 0)),
+            Limb("RightThigh", 0, (-1, 0, 0)),
+            Limb("RightFoot", 6, (0, -5, 0)),
+        ]
+        heel_heavy = {5: (0, -1, -2), 7: (0, -1, -2)}
+        rotations, positions, info = tpose(limbs, foot_toe_hints=heel_heavy)
+        self._assert_forward_kinematics(limbs, rotations, positions)
+        self.assertAlmostEqual(info["yaw_degrees"], 0.0, places=5)
+        self.assertGreater(positions[2][0], positions[3][0])
+        # Feet keep facing forward instead of being turned round to the heels.
+        for foot in (5, 7):
+            forward = mv(rotations[foot], (0, 0, 1))
+            self.assertGreater(forward[2], 0.99)
 
     def test_tpose_straightens_waist_and_untwists_legs(self):
         limbs = [
