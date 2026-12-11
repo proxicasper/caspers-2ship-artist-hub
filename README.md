@@ -43,9 +43,9 @@ team. The Legend of Zelda and Majora's Mask are trademarks of Nintendo.*
 
 ## Installing
 
-1. In Blender, open **Edit → Preferences → Get Extensions**.
-2. Download `ship_scene_modder-<version>.zip` from this project's **Releases** page. Don't unzip it. In Blender,
-   open the menu in the top-right corner, choose **Install from Disk…**, and pick that `.zip`.
+1. Download `ship_scene_modder-<version>.zip` from the [Releases page](https://github.com/proxicasper/caspers-2ship-artist-hub/releases). Don't unzip it.
+2. In Blender, open **Edit → Preferences → Get Extensions**, open the menu in the top-right corner, choose
+   **Install from Disk…**, and pick that `.zip`.
 3. Still in Preferences, expand the extension and set **Game archive (mm.o2r)** to the `mm.o2r` in your 2S2H
    folder. You only do this once; every project uses it. The **2S2H mods folder** is found automatically when it sits
    next to `mm.o2r`; if it isn't found, choose it there too.
@@ -66,7 +66,7 @@ A normal 2S2H simply ignores them.
 - **The mods it makes** (scenes, collision, characters, textures) work with every 2S2H graphics backend: OpenGL,
   DirectX 11 and Metal. Most mods use the same resources on every system.
 - **Normal maps** are the exception. The engine patch only covers the **OpenGL** renderer for now. On Windows you can
-  switch 2S2H to OpenGL in its graphics settings. Builds for every system are on the Releases page.
+  switch 2S2H to OpenGL in its graphics settings. Builds for every system are on the [Releases page](https://github.com/proxicasper/caspers-2ship-artist-hub/releases).
 
 ## Project folders
 
@@ -118,8 +118,8 @@ if you don't want to skip ahead in your playthrough.
 - **Bones without a mesh can't hold vertices.** A few bones (such as the root) draw nothing in the game and have no
   transform the mesh can use. Vertices weighted to them follow their part's own bone instead, and the export tells
   you how many.
-- **Use the materials a part already has.** A face can switch to any material that the same part (head, hand, ...)
-  already uses. Brand-new materials are not supported yet.
+- **Materials.** A face can switch to any material that the same part (head, hand, ...) already uses, or to a
+  brand-new image of your own (see [Brand-new materials](#brand-new-materials-characters)).
 - **Only parts you changed are exported.** Everything else in the game stays as it was.
 - **Swappable parts are separate objects.** Hand, sword and shield variants live in the hidden `…_Attachments`
   collection, and the far-away low-detail meshes in `…_FarLOD`. Edit them like any other part.
@@ -236,11 +236,19 @@ What's planned is in the [roadmap](ROADMAP.md).
 
 ## Normal maps
 
-Normal maps need a 2S2H build with normal-map support; stock 2S2H ignores them. Download it for Windows, macOS or
-Linux from this project's **Releases** page, and install its `2s2h` program and `2ship.o2r` together. It looks exactly
-like stock 2S2H except for your normal maps. Normal maps only show with the **OpenGL** renderer for now (on Windows,
-pick OpenGL in 2S2H's graphics settings). Everything else in this extension works with stock 2S2H.
-The engine changes themselves are in [engine/normal-maps](engine/normal-maps/README.md).
+Normal maps need a 2S2H build with normal-map support; stock 2S2H ignores them. Everything else in this extension
+works with stock 2S2H.
+
+**Getting the normal-map build:**
+
+1. Download `2ship-normalmaps-windows.zip`, `-mac.zip` or `-linux.zip` from the [Releases page](https://github.com/proxicasper/caspers-2ship-artist-hub/releases).
+2. Back up the 2S2H program and `2ship.o2r` in your 2S2H folder.
+3. Copy **both** files from the download into your 2S2H folder, replacing the old ones. They only work together.
+   Your `mm.o2r`, saves and mods stay as they are.
+4. Normal maps only show with the **OpenGL** renderer for now. On Windows, pick OpenGL in 2S2H's graphics settings.
+
+The build looks exactly like stock 2S2H except for your normal maps. The engine changes themselves are in
+[engine/normal-maps](engine/normal-maps/README.md).
 
 **Adding one:** select a part of the model, click on the material you want in the Material panel, then click **Add
 Normal Map** in the sidebar's **Textures** box. A flat `<texture>_nrm.png` appears in the textures folder next to
