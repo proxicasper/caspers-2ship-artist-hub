@@ -18,22 +18,22 @@ but the order can change. Ideas and help are welcome; see [CONTRIBUTING.md](CONT
 - Normal maps on brand-new materials, and on scenery. Verified in the game.
 - Brand-new materials with your own images on characters, scenes, single rooms and static objects. Verified in the
   game, including day and night versions.
-- Animation preview: play the game's animations on an imported character in Blender.
+- Animation editing: load the game's animations in Blender, edit them (or make new ones) and export them over the
+  game's. Verified in the game.
+- Longer or shorter bones: move a character's joints and every animation follows. Verified in the game.
 - Scene visual and collision export.
 - Project folders, a progress bar while importing, and an export confirmation.
 
 ## Next
 
-1. **Animation editing and export.** Edit the game's animations, or make new ones, in Blender and write them back into a
-   mod so the game plays the edited versions.
+1. **Adding bones.** Helper bones for rigging that are merged away on export, then (with an engine change) new
+   moving parts such as tails or extra joints.
 2. **Testing on Windows, macOS and Blender 4.2**, including normal maps on DirectX 11 and Metal, and confirming the scene export path in the game.
 
 ## Later
 
 - Characters built from "skin" or "curve" limbs (such as Epona).
 - Vertices blended between two bones.
-- Changing a character's skeleton (adding or moving bones). This depends on animation export, because the game's
-  animations address bones by number.
 - Collision water boxes and camera data.
 - Master Quest scene folders.
 - Viewport overlays for collision surface types.

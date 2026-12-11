@@ -1,9 +1,16 @@
-"""Preview the game's animations on an imported character.
+"""Load the game's animations onto an imported character, and export edited ones.
 
-Each frame is posed with the same joint chain and rotation order as the
-imported T-pose, then keyed on the armature as an action. Only the armature's
-pose changes; the meshes and the export are untouched.
+Loading poses each frame with the same joint chain and rotation order as the
+imported T-pose and keys it on the armature as an action. The action remembers
+which game animation it came from (its target). On export, every action with a
+target is sampled frame by frame, turned back into the game's joint rotations
+and root position, and written over its target if it changed.
+
+The game finds animations by name, so an action can only replace one of the
+game's animations, never add a new one.
 """
+
+import dataclasses
 
 import bpy
 from bpy.props import EnumProperty
@@ -11,9 +18,23 @@ from bpy.types import Operator
 from mathutils import Matrix, Vector
 
 from ..core.animation_pose import ANGLE_UNIT, animation_poses, frame_pose
+from ..core.animation_writer import (
+    frames_from_poses,
+    frames_match,
+    pack_normal_animation,
+    pack_player_animation,
+    player_data_path,
+)
 from ..core.o2r import open_o2r
-from ..core.skeleton_parser import list_animations, parse_animation, parse_object_skeleton
+from ..core.skeleton_parser import (
+    ANIMATION_LINK,
+    animation_type,
+    list_animations,
+    parse_animation,
+    parse_object_skeleton,
+)
 from ..paths import game_archive
+from .op_export_character import check_skeleton_lock
 
 GAME_FPS = 20
 _COORDINATES = Matrix(((1.0, 0.0, 0.0), (0.0, 0.0, -1.0), (0.0, 1.0, 0.0)))
@@ -100,6 +121,45 @@ def _ground_lift(skeleton, animation, order, rest):
     return min(matrix.translation.z for matrix in rest) - lowest
 
 
+def edited_skeleton(armature, skeleton):
+    """The skeleton with the joints as moved in Blender, and its T-pose matrices."""
+    matrices, translations, _moved = check_skeleton_lock(
+        armature, skeleton, _pose_matrices(armature)
+    )
+    if translations:
+        limbs = tuple(
+            dataclasses.replace(limb, translation=translations[index])
+            if index in translations else limb
+            for index, limb in enumerate(skeleton.limbs)
+        )
+        skeleton = dataclasses.replace(skeleton, limbs=limbs)
+    return skeleton, matrices
+
+
+def _game_rotation(matrix):
+    """A Blender-space world matrix's rotation in game space (inverse of _blender_matrix)."""
+    rotation = _COORDINATES.transposed() @ matrix.to_3x3().normalized() @ _COORDINATES
+    return [list(row) for row in rotation]
+
+
+def _game_position(vector, lift):
+    return (vector.x / _SCALE, (vector.z - lift) / _SCALE, -vector.y / _SCALE)
+
+
+def animation_target(action):
+    return action.get("ship_animation_path", "") if action is not None else ""
+
+
+def take_target(path, action):
+    """Make ``action`` the only one replacing ``path``; return the names of the others."""
+    others = []
+    for other in bpy.data.actions:
+        if other != action and animation_target(other) == path:
+            del other["ship_animation_path"]
+            others.append(other.name)
+    return others
+
+
 def reset_pose(armature):
     if armature.animation_data is not None:
         armature.animation_data.action = None
@@ -111,8 +171,8 @@ class SHIP_SCENEMODDER_OT_load_animation(Operator):
     bl_idname = "ship_scene_modder.load_animation"
     bl_label = "Load Animation"
     bl_description = (
-        "Play one of the game's animations on the imported character (preview only; "
-        "the export is not affected)"
+        "Load one of the game's animations onto the imported character as an action you "
+        "can play, edit and export"
     )
     bl_options = {"REGISTER", "UNDO"}
     bl_property = "animation"
@@ -136,15 +196,13 @@ class SHIP_SCENEMODDER_OT_load_animation(Operator):
             with open_o2r(game_archive(context)) as archive:
                 skeleton = _skeleton(archive, armature)
                 animation = parse_animation(archive, self.animation, len(skeleton.limbs))
+            # Pose with the joints where they are now, so moved joints preview correctly.
+            skeleton, rest = edited_skeleton(armature, skeleton)
         except (OSError, ValueError, TypeError) as exc:
             self.report({"ERROR"}, f"Could not read the animation: {exc}")
             return {"CANCELLED"}
         names = list(armature["ship_bone_names"])
-        if len(names) != len(skeleton.limbs):
-            self.report({"ERROR"}, "The armature no longer matches the skeleton; re-import it")
-            return {"CANCELLED"}
         order = armature.get("ship_tpose_euler_order", "ZYX")
-        rest = _pose_matrices(armature)
         rest_inverse = [matrix.inverted() for matrix in rest]
         bones = [armature.pose.bones[name] for name in names]
         local = [bone.bone.matrix_local for bone in bones]
@@ -157,6 +215,12 @@ class SHIP_SCENEMODDER_OT_load_animation(Operator):
         reset_pose(armature)
         label = self.animation.rsplit("/", 1)[-1]
         action = bpy.data.actions.new(label)
+        action["ship_animation_path"] = self.animation
+        action["ship_skeleton_resource"] = armature.get("ship_skeleton_resource", "")
+        action["ship_ground_lift"] = lift
+        # Keep edits when the action is not on the armature (Back to T-Pose).
+        action.use_fake_user = True
+        replaced = take_target(self.animation, action)
         armature.animation_data_create()
         armature.animation_data.action = action
         for bone in bones:
@@ -194,7 +258,8 @@ class SHIP_SCENEMODDER_OT_load_animation(Operator):
         self.report(
             {"INFO"},
             f"Loaded {label}: {len(animation.frames)} frames at {GAME_FPS} fps (the game's speed). "
-            "Press Space to play",
+            "Press Space to play. Edit it and export to replace it in the game"
+            + (f". {', '.join(replaced)} no longer replaces it" if replaced else ""),
         )
         return {"FINISHED"}
 
@@ -217,4 +282,177 @@ class SHIP_SCENEMODDER_OT_clear_animation(Operator):
         return {"FINISHED"}
 
 
-CLASSES = (SHIP_SCENEMODDER_OT_load_animation, SHIP_SCENEMODDER_OT_clear_animation)
+class SHIP_SCENEMODDER_OT_animation_target(Operator):
+    bl_idname = "ship_scene_modder.animation_target"
+    bl_label = "Replaces"
+    bl_description = (
+        "Choose which of the game's animations this action replaces when you export. "
+        "The game only plays animations it already has, so an action can't be added as a new one"
+    )
+    bl_options = {"REGISTER", "UNDO"}
+    bl_property = "animation"
+
+    animation: EnumProperty(name="Animation", items=_animation_items)
+
+    @classmethod
+    def poll(cls, context):
+        armature = character_armature(context)
+        return (
+            armature is not None
+            and armature.animation_data is not None
+            and armature.animation_data.action is not None
+        )
+
+    def invoke(self, context, _event):
+        context.window_manager.invoke_search_popup(self)
+        return {"RUNNING_MODAL"}
+
+    def execute(self, context):
+        if not self.animation:
+            self.report({"ERROR"}, "Choose an animation")
+            return {"CANCELLED"}
+        armature = character_armature(context)
+        action = armature.animation_data.action
+        for name in take_target(self.animation, action):
+            self.report(
+                {"WARNING"},
+                f"{name} no longer replaces {self.animation.rsplit('/', 1)[-1]}",
+            )
+        action["ship_animation_path"] = self.animation
+        action["ship_skeleton_resource"] = armature.get("ship_skeleton_resource", "")
+        action.pop("ship_ground_lift", None)
+        return {"FINISHED"}
+
+
+def _assign(armature, action):
+    data = armature.animation_data
+    data.action = action
+    # Blender 4.4+ actions hold slots; a reassigned action may need its slot picked.
+    if action is not None and hasattr(data, "action_slot") and data.action_slot is None:
+        slots = getattr(action, "slots", ())
+        if len(slots):
+            data.action_slot = slots[0]
+
+
+def _sample_action(context, armature, action, rest, lift, names):
+    """Per-frame game rotations, root positions, and joints that were moved, not turned."""
+    start, end = (int(round(value)) for value in action.frame_range)
+    bones = [armature.pose.bones[name] for name in names]
+    local_inverse = [bone.bone.matrix_local.inverted() for bone in bones]
+    parents = [names.index(b.parent.name) if b.parent is not None else None for b in bones]
+    joint_offsets = [
+        None if parent is None else rest[parent].inverted() @ rest[index].translation
+        for index, parent in enumerate(parents)
+    ]
+    rotations, roots, moved, scaled = [], [], set(), set()
+    for frame in range(start, end + 1):
+        context.scene.frame_set(frame)
+        world = [
+            bone.matrix @ inverse @ matrix
+            for bone, inverse, matrix in zip(bones, local_inverse, rest)
+        ]
+        for index, parent in enumerate(parents):
+            if parent is not None:
+                expected = world[parent] @ joint_offsets[index]
+                if (world[index].translation - expected).length > 0.5 * _SCALE:
+                    moved.add(names[index])
+            if any(abs(value - 1.0) > 1e-3 for value in world[index].to_scale()):
+                scaled.add(names[index])
+        rotations.append([_game_rotation(matrix) for matrix in world])
+        roots.append(_game_position(world[0].translation, lift))
+    return rotations, roots, parents, moved, scaled
+
+
+def animation_modifications(context, archive, skeleton):
+    """``(modifications, report lines)`` for every edited action of the imported character."""
+    armature = character_armature(context)
+    if armature is None:
+        return {}, []
+    resource = armature.get("ship_skeleton_resource", "")
+    actions = [
+        action for action in bpy.data.actions
+        if animation_target(action) and action.get("ship_skeleton_resource", "") == resource
+    ]
+    report = []
+    current = armature.animation_data.action if armature.animation_data else None
+    if current is not None and not animation_target(current):
+        report.append(
+            f"Action {current.name} was not exported: choose which game animation it replaces"
+        )
+    if not actions:
+        return {}, report
+
+    skeleton, rest = edited_skeleton(armature, skeleton)
+    names = list(armature["ship_bone_names"])
+    order = armature.get("ship_tpose_euler_order", "ZYX")
+    limb_count = len(skeleton.limbs)
+    modifications = {}
+    written = []
+    shared_player = False
+
+    armature.animation_data_create()
+    saved_action = armature.animation_data.action
+    saved_slot = getattr(armature.animation_data, "action_slot", None)
+    saved_frame = context.scene.frame_current
+    try:
+        for action in actions:
+            path = animation_target(action)
+            original = parse_animation(archive, path, limb_count)
+            lift = action.get("ship_ground_lift")
+            if lift is None:
+                lift = _ground_lift(skeleton, original, order, rest)
+            _assign(armature, action)
+            rotations, roots, parents, moved, scaled = _sample_action(
+                context, armature, action, rest, lift, names
+            )
+            frames = frames_from_poses(rotations, roots, parents, order, original.frames)
+            if frames_match(frames, original.frames):
+                continue
+            label = path.rsplit("/", 1)[-1]
+            data = archive.read_entry(path)
+            if animation_type(data) == ANIMATION_LINK:
+                data_path = player_data_path(data).removeprefix("__OTR__")
+                header, values = pack_player_animation(
+                    data, archive.read_entry(data_path), frames, limb_count
+                )
+                modifications[path] = header
+                modifications[data_path] = values
+                shared_player = True
+            else:
+                modifications[path] = pack_normal_animation(data, frames, limb_count)
+            line = f"Animation {label} from {action.name}: {len(frames)} frames"
+            if len(frames) != len(original.frames):
+                line += (
+                    f" (was {len(original.frames)}; the game may time things like hits, "
+                    "sounds or grabs to specific frames, so they can land early or late)"
+                )
+            written.append(line)
+            if moved:
+                report.append(
+                    f"{action.name}: {', '.join(sorted(moved)[:3])} moved instead of turning. "
+                    "The game only turns those bones (only the root bone can move), so that "
+                    "movement was left out"
+                )
+            if scaled:
+                report.append(
+                    f"{action.name}: scaling {', '.join(sorted(scaled)[:3])} was left out "
+                    "(the game's animations can't scale bones)"
+                )
+    finally:
+        _assign(armature, saved_action)
+        if saved_slot is not None and hasattr(armature.animation_data, "action_slot"):
+            armature.animation_data.action_slot = saved_slot
+        context.scene.frame_set(saved_frame)
+    if shared_player:
+        report.append(
+            "Link's animations are shared: every form that uses one of these animations "
+            "plays the edited version"
+        )
+    return modifications, written + report
+
+
+CLASSES = (
+    SHIP_SCENEMODDER_OT_load_animation,
+    SHIP_SCENEMODDER_OT_clear_animation,
+    SHIP_SCENEMODDER_OT_animation_target,
+)

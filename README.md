@@ -35,7 +35,8 @@ team. The Legend of Zelda and Majora's Mask are trademarks of Nintendo.*
 - **Expression preview.** Faces whose eyes or mouth change in the game get an *Expression Preview* dropdown in the
   panel, so you can check your face UVs against every expression.
 - **Paint textures** in Photoshop, Procreate or any other app, at any resolution, and load them back.
-- **Preview animations.** Play the game's own animations on an imported character.
+- **Edit animations.** Load the game's own animations onto an imported character, change them in Blender, and
+  export them back into the game.
 - **Normal maps** for the normal-map build of 2S2H (see [Normal maps](#normal-maps)).
 
 ## Requirements
@@ -213,17 +214,30 @@ Good to know:
   cutscenes) are imported once, and your edits go to every version.
 - New materials can have normal maps too: select one and click **Add Normal Map** (see [Normal maps](#normal-maps)).
 
-### Previewing animations
+### Editing animations
 
-After importing a character, the **Animation Preview** box lists the game's animations for it: hundreds for Link
-(idle, running, sword attacks, items, cutscenes), and each character's own animations for other characters. Click
+After importing a character, the **Animation** box lists the game's animations for it: hundreds for Link (idle,
+running, sword attacks, items, cutscenes), and each character's own animations for other characters. Click
 **Load Animation...**, type to search (for example `wait`, `run` or `kiru` for sword swings) and press **Space** to
 play. It plays at 20 frames per second, the game's speed. The round-arrow button puts the character back in its
-T-pose.
+T-pose; the animation is kept, so you can load it again from Blender's action list.
 
-The preview only moves the skeleton. Your mesh edits are always exported from the T-pose, so you can preview, edit
-and export in any order. Extreme poses can sink slightly into the floor, because the game handles height a little
-differently from Blender. Editing animations and exporting them to the game is on the [roadmap](ROADMAP.md).
+To change an animation, edit its keyframes like any Blender animation and export with **Animations** ticked.
+
+- **Each animation replaces one of the game's.** Under the animation, **Replaces:** shows which one; it starts as
+  the one you loaded. Click it to pick another, for example to animate something from scratch and have it replace
+  Link's idle. The game only plays animations it already knows, so you can't add new ones.
+- **Rotate bones; only the root bone moves.** The game stores a turn for every bone but a position only for the
+  root, so moving or scaling any other bone is left out (the export tells you).
+- **Animations can be longer or shorter.** Be aware that the game sometimes times things to a frame number (a sword
+  hit, a footstep sound, grabbing a ledge), so those can land early or late.
+- **Link's animations are shared** by every form that uses them, so editing one changes it for all of them.
+- Only animations you changed are written. Eye and mouth changes during an animation keep their timing.
+- The right idle depends on what Link is doing: `link_normal_wait_free` plays with the sword on his back,
+  `link_normal_wait` with it drawn.
+
+Your mesh edits are always exported from the T-pose, so you can animate, edit and export in any order. Extreme
+poses can sink slightly into the floor in Blender, because the game handles height a little differently.
 
 ### Scenes and collision
 
@@ -242,7 +256,7 @@ differently from Blender. Editing animations and exporting them to the game is o
 
 What's planned is in the [roadmap](ROADMAP.md).
 
-- Changing a character's skeleton (adding, removing or moving bones), and editing animations.
+- Adding or removing bones (moving joints works), and adding brand-new animations (you can replace existing ones).
 - Characters built from "skin" or "curve" limbs (3 of 214 skeletons, including Epona); they're marked unsupported in
   the list.
 - Vertices blended between bones (each vertex follows one bone).

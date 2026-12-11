@@ -11,7 +11,7 @@ from ..operators.op_export_scene import collision_vertex_count
 from ..operators.op_expression import expression_material
 from ..operators.op_import_scene import import_progress
 from ..operators.op_paint import normal_map_label, normal_map_material
-from ..operators.op_animation import character_armature
+from ..operators.op_animation import animation_target, character_armature
 from ..paths import mods_folder, output_archive, preferences, project_folder
 from ..properties import is_full_scene, is_static_import
 
@@ -199,7 +199,7 @@ class VIEW3D_PT_ship_scene_modder(Panel):
         armature = character_armature(context)
         if armature is not None:
             motion = layout.box()
-            motion.label(text="Animation Preview", icon="ARMATURE_DATA")
+            motion.label(text="Animation", icon="ARMATURE_DATA")
             action = armature.animation_data.action if armature.animation_data else None
             row = motion.row(align=True)
             row.operator(
@@ -209,10 +209,21 @@ class VIEW3D_PT_ship_scene_modder(Panel):
             )
             row.operator("ship_scene_modder.clear_animation", text="", icon="LOOP_BACK")
             if action is not None:
+                target = animation_target(action)
+                row = motion.row(align=True)
+                row.alert = not target
+                row.label(text="Replaces:")
+                row.operator(
+                    "ship_scene_modder.animation_target",
+                    text=target.rsplit("/", 1)[-1] if target else "Choose...",
+                    icon="FILE_REFRESH",
+                )
                 _draw_wrapped_text(
                     motion,
                     context,
-                    "Preview only: the export always uses the T-pose mesh. Press Space to play.",
+                    "Press Space to play. Rotate bones (only the root bone can move) and "
+                    "export to replace this animation in the game. The mesh itself is "
+                    "always exported in its T-pose.",
                 )
 
         exports = layout.box()
@@ -234,8 +245,8 @@ class VIEW3D_PT_ship_scene_modder(Panel):
             _draw_wrapped_text(
                 exports,
                 context,
-                "Character export writes the edited parts. Joints can move (longer or "
-                "shorter bones); bones can't be added or removed.",
+                "Character export writes the edited parts and animations. Joints can move "
+                "(longer or shorter bones); bones can't be added or removed.",
             )
         elif not full_scene:
             _draw_wrapped_text(
@@ -249,6 +260,9 @@ class VIEW3D_PT_ship_scene_modder(Panel):
         collision_row = exports.row()
         collision_row.enabled = full_scene
         collision_row.prop(settings, "export_collision")
+        animation_row = exports.row()
+        animation_row.enabled = character
+        animation_row.prop(settings, "export_animations")
         exports.prop(settings, "export_textures")
         exports.prop(settings, "export_normal_maps")
         if settings.export_normal_maps:

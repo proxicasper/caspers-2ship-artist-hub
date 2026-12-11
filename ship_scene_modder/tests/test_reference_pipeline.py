@@ -649,6 +649,58 @@ class ReferencePipelineTests(unittest.TestCase):
             ),
         )
 
+    def test_euler_solutions_rebuild_the_rotation(self):
+        from ship_scene_modder.core.animation_writer import matrix_euler
+        from ship_scene_modder.core.tpose_retarget import euler_matrix
+
+        cases = [(0.3, -1.2, 2.5), (-2.9, 0.4, -0.1), (1.0, math.pi / 2, 0.7), (0.2, -math.pi / 2, -1.4)]
+        for order in ("XYZ", "ZYX"):
+            for angles in cases:
+                matrix = euler_matrix(*angles, order)
+                for previous in (None, angles):
+                    rebuilt = euler_matrix(*matrix_euler(matrix, order, previous), order)
+                    for row, expected in zip(rebuilt, matrix):
+                        for value, want in zip(row, expected):
+                            self.assertAlmostEqual(value, want, places=9)
+                # With the original as a hint, the original angles come back.
+                got = matrix_euler(matrix, order, angles)
+                for value, want in zip(got, angles):
+                    self.assertAlmostEqual(math.remainder(value - want, math.tau), 0.0, places=9)
+
+    def test_animations_pack_and_parse_back(self):
+        from ship_scene_modder.core.animation_writer import (
+            pack_normal_animation,
+            pack_player_animation,
+        )
+
+        header = bytearray(0x40)
+        header[4:8] = b"MNAO"
+        frames = [
+            ((10, 20 + f, 30), ((0, 100 * f, -5), (7, 7, 7)))
+            for f in range(4)
+        ]
+        normal = pack_normal_animation(bytes(header), frames, 2)
+        archive = {"objects/x/gAnim": normal}
+        self.assertEqual(parse_animation(archive, "objects/x/gAnim", 2).frames, tuple(frames))
+
+        # Player animation: header names a MAPO resource; face values follow the frames.
+        data_path = "misc/link_animetion/gAnim_Data"
+        player_header = bytes(header) + struct.pack("<Ih", 1, 2)
+        player_header += struct.pack("<I", len("__OTR__" + data_path)) + ("__OTR__" + data_path).encode()
+        data_header = bytearray(0x40)
+        data_header[4:8] = b"MAPO"
+        old = []
+        for face in (11, 22):
+            old += [0] * 9 + [face]
+        data = bytes(data_header) + struct.pack("<I", len(old)) + struct.pack(f"<{len(old)}h", *old)
+        new_header, new_data = pack_player_animation(player_header, data, frames, 2)
+        archive = {"objects/gameplay_keep/gAnim": new_header, data_path: new_data}
+        self.assertEqual(
+            parse_animation(archive, "objects/gameplay_keep/gAnim", 2).frames, tuple(frames)
+        )
+        values = struct.unpack_from("<40h", new_data, 0x44)
+        self.assertEqual([values[i * 10 + 9] for i in range(4)], [11, 11, 22, 22])
+
     def test_limb_translation_can_be_rewritten(self):
         from ship_scene_modder.core.skeleton_parser import limb_with_translation
 

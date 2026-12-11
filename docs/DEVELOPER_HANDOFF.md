@@ -198,7 +198,7 @@ lighting follows the list's last original face. `rebuild_display_list` draws new
 see the same state. Lists that never load a texture are refused, because their texture state is inherited and could
 not be restored. The `RebuildResult.kept_combiner` flag reports lists where the inherited combiner is kept.
 
-### Animation preview (`core/skeleton_parser.py`, `core/animation_pose.py`, `operators/op_animation.py`)
+### Animations (`core/skeleton_parser.py`, `core/animation_pose.py`, `core/animation_writer.py`, `operators/op_animation.py`)
 
 `list_animations` finds animations that fit a skeleton: the object's own normal (type 0) animations whose index
 table has `limbs + 1` entries, plus every `objects/gameplay_keep/gPlayerAnim_*` player animation (type 1) for
@@ -207,7 +207,17 @@ table has `limbs + 1` entries, plus every `objects/gameplay_keep/gPlayerAnim_*` 
 (`tpose_retarget.pose`, Euler order stored on the armature as `ship_tpose_euler_order`). For each bone the move
 `D = animated @ tpose^-1` (both in Blender armature space) becomes `matrix_basis = local^-1 @ D_parent^-1 @ D @ local`,
 keyed as location + quaternion on a new action at 20 fps. A constant lift matches the idle pose's lowest joint to the
-T-pose's. Only the pose changes; export reads undeformed mesh data and rest bones.
+T-pose's (stored on the action as `ship_ground_lift`). The preview poses with the joints as edited in Blender
+(`edited_skeleton`). Only the pose changes; mesh export reads undeformed mesh data and rest bones.
+
+Export inverts this. Each action stores its target (`ship_animation_path`, one action per target). For every frame
+of the action's range, `animated = pose_bone.matrix @ bone.matrix_local^-1 @ tpose`, converted to game space; local
+rotations `R_parent^T @ R` become Euler angles in the game's order (`Matrix_TranslateRotateZYX` = `T Rz Ry Rx`,
+our `"XYZ"`). `animation_writer.matrix_euler` picks between the two Euler solutions (and splits gimbal-locked X/Z)
+using the original animation's frame at the same point, so untouched limbs come back with their exact values;
+unchanged actions write nothing. Player animations keep their `MNAO` header and `MAPO` data path and the per-frame
+face value; normal animations store constant channels once below the static limit and one run per animated channel.
+Non-root bone translation and scale can't be stored and are reported.
 
 ### Collision export (`core/col_codec.py`)
 
@@ -218,7 +228,7 @@ byte-for-byte, and gives untyped faces the type of the nearest original face of 
 
 | Area | Status |
 |---|---|
-| Unit tests | 41 passing. |
+| Unit tests | 44 passing. |
 | Catalog scan of the full base archive | 101 scenes, 298 rooms, 214 characters, 278 objects, 7,358 meshes. |
 | UV round trip | All textured vertex uses exact. |
 | Character writer | All 181 display lists of the five Link objects rebuild and re-parse to identical triangles. |
@@ -232,6 +242,8 @@ byte-for-byte, and gives untyped faces the type of the nearest original face of 
 | New materials on rooms and objects | `Z2_CLOCKTOWER` room 0 and `object_market_obj` (West Clock Town): checker on the clock tower base and the bank frames shows in the game by day and by night; no other room's lists are written. |
 | Normal maps on new materials and scenery | Checker on the `Z2_CLOCKTOWER` room 0 clock tower base with an exaggerated `shipTex_<hash>_nrm`, and `_nrm` maps on two Clock Town game textures, all render as lit bumps in the game (OpenGL). |
 | Animation preview | Link idle/run/sword animations pose correctly (renders); NPC normal animations load (Armos, chest-shop owner). 210 of 214 skeletons parse; 504 sampled NPC animations decode. |
+| Animation export | Unedited round trips exact for 75 Link and 349 NPC animations; an edited Link action decodes to Blender's pose within 0.02 game units. In the game: a 40° head tilt on Link's idles plays. |
+| Joint edits | Raising Human Link's head joint rewrites only that limb; verified in the game. |
 | Collision round trip | `Z2_CLOCKTOWER` collision parses and serialises byte-identically. |
 | Scene edits in the game | Earlier script-based write-backs verified; the extension's scene export path is not yet verified in the game. |
 | Blender 4.2 | Not tested (developed on 5.3). |
@@ -242,7 +254,8 @@ byte-for-byte, and gives untyped faces the type of the nearest original face of 
    it takes the extra vertex data (`CCFeaturesUseNormals`: default shader, at least one colour input, and at most 16
    vertex attributes in total); the interpreter asks `GfxRenderingAPI::ShaderUsesNormals(prg)`. There is no Vulkan
    renderer in 2S2H.
-2. **Animation editing and export**: write edited Blender actions back as animation resources.
+2. **Adding bones**: helper bones merged on export, then new moving bones (needs an engine change: `PLAYER_LIMB_MAX`
+   and the animation layout are fixed at 21 limbs plus root for Link).
 3. Skin/curve-limb skeletons, Master Quest scenes, collision water boxes and camera data.
 4. `tests/legacy/` harnesses still expect the sandbox paths they were written in (`/tmp/wb`, `/mnt/user-data/outputs`)
    and need adapting before they run.

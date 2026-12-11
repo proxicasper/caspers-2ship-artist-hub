@@ -130,6 +130,11 @@ class SHIP_SCENEMODDER_PG_Settings(PropertyGroup):
         description="Include collision mesh edits in the exported mod",
         default=True,
     )
+    export_animations: BoolProperty(
+        name="Animations",
+        description="Write every edited action over the game animation it replaces",
+        default=True,
+    )
     export_textures: BoolProperty(
         name="Painted Textures",
         description="Write every texture that differs from the game's original as a full-colour replacement",

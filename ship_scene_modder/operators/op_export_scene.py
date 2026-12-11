@@ -31,6 +31,7 @@ from .op_export_character import (
     new_texture_path,
 )
 from ..core.tex_codec import encode_rgba32_resource
+from .op_animation import animation_modifications
 from .op_paint import image_rgba, painted_texture_modifications
 
 
@@ -323,6 +324,7 @@ class SHIP_SCENEMODDER_OT_export_scene(Operator):
         full_scene = is_full_scene(settings)
         character = settings.asset_kind == "character"
         export_character = settings.export_visual and character
+        export_animations = settings.export_animations and character
         # Scenes, single rooms, static objects and single meshes share the scene writer.
         export_visual = settings.export_visual and is_static_import(settings)
         resource_folder = settings.asset_scope or "scenes/nonmq"
@@ -352,7 +354,7 @@ class SHIP_SCENEMODDER_OT_export_scene(Operator):
             self.report({"ERROR"}, "The output must be a new mod file, not one of the game's archives")
             return {"CANCELLED"}
         if not (
-            export_visual or export_character or export_collision
+            export_visual or export_character or export_collision or export_animations
             or settings.export_normal_maps or settings.export_textures
         ):
             self.report({"ERROR"}, "Enable at least one export option")
@@ -362,16 +364,23 @@ class SHIP_SCENEMODDER_OT_export_scene(Operator):
         report_lines = []
         try:
             with open_o2r(base_path) as archive:
-                if export_character:
+                if export_character or export_animations:
                     skeleton = parse_object_skeleton(
                         archive, scene, settings.target_resource or None
                     )
                     if skeleton is None:
                         raise ValueError(f"No skeleton found for {scene}")
+                if export_character:
                     character_changes, report_lines = character_modifications(
                         context, archive, scene, skeleton, visual_collection_name
                     )
                     modifications.update(character_changes)
+                if export_animations:
+                    animation_changes, animation_lines = animation_modifications(
+                        context, archive, skeleton
+                    )
+                    modifications.update(animation_changes)
+                    report_lines.extend(animation_lines)
                 if export_visual:
                     # Parse exactly what was imported, so the vertex indices match.
                     target_display_lists = None
