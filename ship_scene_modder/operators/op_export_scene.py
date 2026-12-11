@@ -21,7 +21,7 @@ from ..core.o2r import open_o2r
 from ..paths import PROTECTED_ARCHIVES, game_archive, mods_folder
 from ..paths import output_archive as chosen_output_archive
 from ..core.skeleton_parser import parse_object_skeleton
-from .op_export_character import character_modifications
+from .op_export_character import NewTextures, character_modifications, material_image
 from ..core.tex_codec import encode_rgba32_resource
 from .op_paint import image_rgba, painted_texture_modifications
 
@@ -89,6 +89,28 @@ def _visual_mesh_inputs(context, scene_data, scene, collection_name=None):
             )
         )
     return result
+
+
+def _new_scene_materials(context, scene, collection_name=None):
+    """Brand-new image materials in a scene's visual collection.
+
+    Returns ``(NewTextures, {material name: (texture path, width, height)})``. Game
+    materials (they carry ``ship_texture_path``) and materials without an image are left out.
+    """
+    textures = NewTextures(scene, folder=f"scenes/nonmq/{scene}")
+    mapping = {}
+    for obj in _collection_meshes(context, collection_name or f"{scene}_Visual"):
+        for material in obj.data.materials:
+            if (
+                material is None
+                or material.name in mapping
+                or "ship_texture_path" in material
+                or material_image(material) is None
+            ):
+                continue
+            path, (width, height) = textures.add(material)
+            mapping[material.name] = (path, width, height)
+    return textures, mapping
 
 
 def _collision_mesh_data(context, scene):
@@ -335,12 +357,16 @@ class SHIP_SCENEMODDER_OT_export_scene(Operator):
                     mesh_inputs = _visual_mesh_inputs(
                         context, scene_data, scene, visual_collection_name
                     )
+                    new_textures, new_materials = _new_scene_materials(
+                        context, scene, visual_collection_name
+                    )
                     visual_result = write_back_scene(
                         archive,
                         scene_data,
                         mesh_inputs,
                         scene=scene,
                         dry_run=False,
+                        new_materials=new_materials,
                     )
                     if visual_result.blocked:
                         self.report(
@@ -349,6 +375,14 @@ class SHIP_SCENEMODDER_OT_export_scene(Operator):
                         )
                         return {"CANCELLED"}
                     modifications.update(visual_result.modifications)
+                    if visual_result.modifications:
+                        modifications.update(
+                            new_textures.resources(visual_result.new_textures_used)
+                        )
+                    report_lines.extend(
+                        line for line in visual_result.lines
+                        if line.startswith(("WARNING", "skipped", "  of those"))
+                    )
 
                 if export_collision:
                     collision_name, collision_data, original_header = _collision_resource(

@@ -107,8 +107,9 @@ scripts). A project is the saved .blend's folder with `textures/`, `images/` and
 ### Scan (`core/asset_catalog.py`, `operators/op_scan_o2r.py`)
 
 Reads each resource's header tag (about 1.5 s for the full archive). Produces records of kind `scene`, `room`,
-`character` (one per skeleton; skin/curve-limb skeletons are marked unsupported), `object` (static parts) and `mesh`
-(single uncalled display lists).
+`character` (one per skeleton; skin/curve-limb skeletons are marked unsupported), `object` (static parts; objects
+with any skeleton are listed only as characters, because a static import piles their limbs at the origin) and
+`mesh` (single uncalled display lists).
 
 ### Parse (`core/f3d_parser.py`)
 
@@ -131,8 +132,18 @@ candidates (`segment_textures`).
 ### Scene export (`core/f3d_writer.py`)
 
 Patch mode edits vertices in place, neutralises deleted triangles and injects new ones into the nearest display list
-with the same material (copying a texture-switch block when needed). Rebuild mode treats the Blender collection as
+with the same material (copying a texture-switch block when needed). An original triangle whose material changed to
+another of the scene's materials is treated as deleted and redrawn. Rebuild mode treats the Blender collection as
 the whole scene. Both refuse writes that would leave holes.
+
+New image materials (`new_materials=`, built by `_new_scene_materials` in `operators/op_export_scene.py` from
+materials without `ship_texture_path` that have a Base Color image) work like the character version below, with the
+texture at `scenes/nonmq/<scene>/shipTex_<crc64(image name)>`. Their triangles go to the nearest display list that
+ends plainly and loads its own textures (lists that also set their own combiner first). Each such list gets one
+appended section: our combiner and `G_TEXTURE` (only if the list sets them), per image an RGBA16 load and its
+triangles, then `_texture_restore`: the list's last load group for each render tile, in their original order, plus
+its last `0xFC` and `0xD7`. Original vertices are copied with their own colour bytes; new vertices take the nearest
+original colour when the list ends pre-lit (`uses_vertex_colors` of its last face) and the face normal when it is lit.
 
 ### Character export (`operators/op_export_character.py`, `core/character_writer.py`)
 
@@ -199,7 +210,7 @@ byte-for-byte, and gives untyped faces the type of the nearest original face of 
 
 | Area | Status |
 |---|---|
-| Unit tests | 36 passing. |
+| Unit tests | 37 passing. |
 | Catalog scan of the full base archive | 101 scenes, 348 rooms, 214 characters, 452 objects, 7,358 meshes. |
 | UV round trip | All textured vertex uses exact. |
 | Character writer | All 181 display lists of the five Link objects rebuild and re-parse to identical triangles. |
@@ -209,6 +220,7 @@ byte-for-byte, and gives untyped faces the type of the nearest original face of 
 | Texture painting in the game | 4x replacements of palette (CI8) and RGBA16 textures on Human Link render at full resolution. |
 | Normal maps in the game | Exaggerated `_nrm` maps on 15 Human Link textures render as lit bumps with the patched OpenGL engine. |
 | New materials in the game | A new checker image on Human Link's tunic renders untinted; parts drawn afterwards are unaffected. |
+| New materials on scenes | Blender: new images on 94 lit faces of `Z2_CLOCKTOWER` and 1,080 pre-lit faces of `Z2_YOUSEI_IZUMI` export and re-parse with no missing faces and no parser problems. Not yet seen in the game. |
 | Animation preview | Link idle/run/sword animations pose correctly (renders); NPC normal animations load (Armos, chest-shop owner). 210 of 214 skeletons parse; 504 sampled NPC animations decode. |
 | Collision round trip | `Z2_CLOCKTOWER` collision parses and serialises byte-identically. |
 | Scene edits in the game | Earlier script-based write-backs verified; the extension's scene export path is not yet verified in the game. |
@@ -216,10 +228,11 @@ byte-for-byte, and gives untyped faces the type of the nearest original face of 
 
 ## Known gaps and next steps
 
-1. **Brand-new materials on scenes and static objects** (characters are done), and normal maps for new materials.
-2. **Animation editing and export**: write edited Blender actions back as animation resources.
-3. **Packaging the normal-map engine changes** for release. They currently cover the OpenGL renderer only; DirectX 11
-   and Metal need the same shader work.
+1. **Brand-new materials on single rooms and static objects** (characters and full scenes are done; rooms and objects
+   cannot be exported at all yet), and normal maps for new materials.
+2. **Normal maps on DirectX 11, Metal and other renderers.** The interpreter already gates the extra vertex data on
+   `GfxRenderingAPI::SupportsNormalMaps()`; each backend needs the attributes, slot-6 texture and shader work.
+3. **Animation editing and export**: write edited Blender actions back as animation resources.
 4. Skin/curve-limb skeletons, Master Quest scenes, collision water boxes and camera data.
 5. `tests/legacy/` harnesses still expect the sandbox paths they were written in (`/tmp/wb`, `/mnt/user-data/outputs`)
    and need adapting before they run.

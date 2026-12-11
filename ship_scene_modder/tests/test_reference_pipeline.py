@@ -1241,6 +1241,69 @@ class ReferencePipelineTests(unittest.TestCase):
         self.assertEqual(rebuilt.stats["triangles_deleted"], 5)
         self.assertGreaterEqual(rebuilt.stats["triangles_added"], 4)
 
+    def test_scene_writer_draws_new_image_materials_and_restores_state(self):
+        from dataclasses import replace as dc_replace
+        from ship_scene_modder.core.character_writer import _texture_load_commands
+        from ship_scene_modder.core.f3d_writer import _texture_restore
+        from ship_scene_modder.core.tex_codec import encode_new_texture
+
+        original = _original_mesh(self.parsed)
+        new_slot = len(original.materials)
+        texture_path = f"scenes/nonmq/{self.scene}/shipTex_0000000000000001"
+        polygons = list(original.polygons)
+        # Give the first original triangle the new image and add a brand-new triangle.
+        polygons[0] = dc_replace(polygons[0], material_index=new_slot,
+                                 loop_uvs=((0.0, 0.0), (1.0, 0.0), (0.0, 1.0)))
+        vertices = list(original.vertices) + [
+            MeshVertex((0.5, 0.0, 0.5), -1), MeshVertex((0.6, 0.0, 0.5), -1),
+            MeshVertex((0.5, 0.0, 0.6), -1),
+        ]
+        first = len(original.vertices)
+        polygons.append(MeshPolygon((first, first + 1, first + 2), new_slot,
+                                    ((0.0, 0.0), (2.0, 0.0), (0.0, 2.0))))
+        mesh = dc_replace(original, vertices=vertices, polygons=polygons,
+                          materials=original.materials + ("MyImage",))
+        result = write_back_scene(
+            self.archive, self.parsed, [mesh], dry_run=False,
+            new_materials={"MyImage": (texture_path, 32, 32)},
+        )
+        self.assertEqual(result.stats["new_material_triangles"], 2)
+        self.assertEqual(result.stats["triangles_deleted"], 1)
+        self.assertEqual(result.new_textures_used, {texture_path})
+
+        changed_lists = [
+            name for name in result.modifications
+            if "DL_" in name and _texture_load_commands(texture_path, 32, 32) in result.modifications[name]
+        ]
+        self.assertEqual(len(changed_lists), 1)
+        data = result.modifications[changed_lists[0]]
+        restore, combiner, enable = _texture_restore(self.archive[changed_lists[0]])
+        self.assertIsNotNone(restore)
+        # The list ends by restoring its own texture (and combiner/G_TEXTURE when it sets them).
+        tail = restore + (combiner or b"") + (enable or b"") + struct.pack("<II", 0xDF000000, 0)
+        self.assertTrue(data.endswith(tail))
+
+        resources = {texture_path: encode_new_texture(32, 32, 64, 64, bytes(64 * 64 * 4))}
+        reparsed = parse_scene(
+            _merge(_merge(self.archive, result.modifications), resources), self.scene
+        )
+        live = [face for face in reparsed["faces"] if len(set(face[:3])) == 3]
+        self.assertEqual(len(live), len(self.parsed["faces"]) + 1)
+        new_faces = [
+            face for face in live
+            if reparsed["materials"][face[3]]["texture"] == texture_path.rsplit("/", 1)[-1]
+        ]
+        self.assertEqual(len(new_faces), 2)
+
+        # Moving an original face to another of the scene's own materials redraws it too.
+        other = next(index for index in range(len(self.parsed["materials"]))
+                     if index != original.polygons[0].material_index)
+        polygons = list(original.polygons)
+        polygons[0] = dc_replace(polygons[0], material_index=other)
+        moved = write_back_scene(self.archive, self.parsed,
+                                 [dc_replace(original, polygons=polygons)], dry_run=True)
+        self.assertEqual(moved.stats["triangles_deleted"], 1)
+
     def test_test2_blocks_rebuild_that_would_leave_holes(self):
         values = self.parsed["vertices"]
         specs = [(0, tuple(values[index][:3])) for index in (6, 7, 8)]

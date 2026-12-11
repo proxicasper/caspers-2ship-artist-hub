@@ -9,6 +9,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
+from .character_writer import (
+    NEW_MATERIAL_COMBINER,
+    _commands as _display_list_commands,
+    _texture_load_commands,
+    new_material_mode,
+)
 from .crc64 import crc64
 from .o2r import O2RArchive
 from .uv_mapping import uv_to_raw
@@ -63,6 +69,8 @@ class WriteBackResult:
     stats: Dict[str, int] = field(default_factory=dict)
     blocked: bool = False
     written: bool = False
+    # Resource paths of brand-new textures the written geometry uses.
+    new_textures_used: set = field(default_factory=set)
 
 
 def _archive_names(archive: Any) -> Sequence[str]:
@@ -148,6 +156,39 @@ def _uv_mode(mesh: MeshInput, polygon: MeshPolygon, uv_modes):
     return uv_modes[index] if 0 <= index < len(uv_modes) else None
 
 
+def _texture_restore(data: bytes):
+    """Commands that put a scene list's end-of-list drawing state back after a new material:
+    its last texture load for each render tile (in their original order), its last
+    combiner and its last G_TEXTURE command. The texture part is None when the list
+    loads no textures of its own."""
+    groups = {}
+    order = []
+    combiner = enable = None
+    group = None
+    for position, size, opcode, _word0, word1 in _display_list_commands(data):
+        command = data[position:position + size]
+        if opcode in (0x20, 0xFD):
+            group = [command]
+        elif opcode in (0x01, 0x05, 0x06, 0x07, 0x32, 0x31, 0x35, 0xDE):
+            group = None
+        elif group is not None:
+            group.append(command)
+            if opcode == 0xF2:
+                if any(part[3] in (0xF3, 0xF4) for part in group):
+                    tile = (word1 >> 24) & 0x7
+                    if tile in groups:
+                        order.remove(tile)
+                    groups[tile] = b"".join(group)
+                    order.append(tile)
+                group = None
+        if opcode == 0xFC:
+            combiner = command
+        elif opcode == 0xD7:
+            enable = command
+    texture = b"".join(groups[tile] for tile in order) if order else None
+    return texture, combiner, enable
+
+
 def _normal_color(matrix, normal):
     transformed = _transform_direction(matrix, normal)
     game_normal = (transformed[0], transformed[2], -transformed[1])
@@ -174,8 +215,16 @@ def write_back_scene(
     position_tolerance: float = POSITION_TOLERANCE,
     uv_tolerance: float = UV_TOLERANCE,
     output_path: Optional[str | Path] = None,
+    new_materials: Optional[Mapping[str, Tuple[str, int, int]]] = None,
 ) -> WriteBackResult:
-    """Patch original geometry or rebuild it from mesh data without importing ``bpy``."""
+    """Patch original geometry or rebuild it from mesh data without importing ``bpy``.
+
+    ``new_materials`` maps the name of a brand-new (non-game) material to
+    ``(texture resource path, width, height)`` of the power-of-two texture it loads.
+    Faces using one are drawn at the end of the nearest display list that loads its own
+    textures, after which that list's texture, combiner and G_TEXTURE state are restored.
+    """
+    new_materials = dict(new_materials or {})
     for key in ("vertices", "faces", "materials", "vertex_files", "face_src", "root_final"):
         if key not in scene_data:
             raise ValueError(f"Scene parse result is missing {key!r}")
@@ -282,6 +331,11 @@ def write_back_scene(
         if a != b and b != c and a != c:
             wanted[_canonical_triangle(a, b, c)].append(face_index)
 
+    def _new_material(mesh, polygon):
+        if not new_materials or not 0 <= polygon.material_index < len(mesh.materials):
+            return None
+        return new_materials.get(mesh.materials[polygon.material_index])
+
     used = Counter()
     kept = []
     new_polygons = []
@@ -297,6 +351,17 @@ def write_back_scene(
                 new_polygons.append((obj, polygon))
                 continue
             key = _canonical_triangle(*(obj["orig_indices"][index] for index in polygon.vertices))
+            if _new_material(mesh, polygon) is not None:
+                # An original triangle given a brand-new material is redrawn with it.
+                new_polygons.append((obj, polygon))
+                continue
+            mat_index = _material_index(mesh, polygon, materials)
+            if mat_index >= 0 and wanted.get(key) and mat_index not in {
+                original_faces[face_index][3] for face_index in wanted[key]
+            }:
+                # An original triangle moved to another of the scene's materials.
+                new_polygons.append((obj, polygon))
+                continue
             if used[key] < len(wanted.get(key, ())):
                 used[key] += 1
                 kept.append((obj, polygon))
@@ -541,16 +606,58 @@ def write_back_scene(
         )
         return tuple(vertices0[nearest][5:9])
 
+    # Lighting at the end of each list (from its last triangle): True when its vertex
+    # bytes are colours (pre-lit), False when they are normals.
+    last_face = {}
+    for face_index, face in enumerate(original_faces):
+        display_list, byte_offset = face_src[face_index][:2]
+        if byte_offset >= last_face.get(display_list, (-1, 0))[0]:
+            last_face[display_list] = (byte_offset, face[3])
+    list_prelit = {
+        display_list: bool(materials[mat_index].get("uses_vertex_colors", True))
+        for display_list, (_offset, mat_index) in last_face.items()
+    }
+    restore_cache = {}
+
+    def restore_state(display_list):
+        if display_list not in restore_cache:
+            data = _read_entry(archive, display_list)
+            restore_cache[display_list] = (
+                _texture_restore(data) if data is not None else (None, None, None)
+            )
+        return restore_cache[display_list]
+
+    new_material_lists_cache = []
+
+    def new_material_lists():
+        """Lists a new material can be appended to: they end plainly and load their own
+        textures (so the state can be restored); lists that also set their own combiner
+        come first."""
+        if not new_material_lists_cache:
+            own = [
+                display_list for display_list in sorted(plain_end)
+                if plain_end[display_list] and display_points.get(display_list)
+                and restore_state(display_list)[0] is not None
+            ]
+            with_combiner = [item for item in own if restore_state(item)[1] is not None]
+            new_material_lists_cache.append(with_combiner or own)
+        return new_material_lists_cache[0]
+
     appends = defaultdict(bytearray)
     switched_appends = defaultdict(lambda: defaultdict(bytearray))
-    switched_count = added_count = reused_count = placement_lost = 0
+    new_material_appends = defaultdict(lambda: defaultdict(bytearray))
+    new_texture_sizes = {}
+    switched_count = added_count = reused_count = placement_lost = new_material_count = 0
     for obj, polygon in new_polygons:
         mesh = obj["mesh"]
-        mat_index = _material_index(mesh, polygon, materials)
-        if mat_index < 0:
-            skipped["material is not an imported _matNN_ material"] += 1
-            placement_lost += 1
-            continue
+        new_material = _new_material(mesh, polygon)
+        mat_index = -1
+        if new_material is None:
+            mat_index = _material_index(mesh, polygon, materials)
+            if mat_index < 0:
+                skipped["material is not an imported _matNN_ material"] += 1
+                placement_lost += 1
+                continue
         if len(polygon.loop_uvs) != 3:
             raise ValueError(f"Triangle in {mesh.name} must have three loop UVs")
         game_positions = [
@@ -562,15 +669,27 @@ def write_back_scene(
             placement_lost += 1
             continue
         center = tuple(sum(position[axis] for position in game_positions) / 3.0 for axis in range(3))
-        display_list = closest_display_list(candidates(mat_index), center)
         switched = False
-        if display_list is None:
-            display_list = switch_display_list(mat_index, center)
-            switched = display_list is not None
-        if display_list is None:
-            skipped[f"no display list ends with this texture: {materials[mat_index]['texture']}"] += 1
-            placement_lost += 1
-            continue
+        if new_material is not None:
+            texture_path, texture_width, texture_height = new_material
+            uv_mode = new_material_mode(texture_width, texture_height)
+            display_list = closest_display_list(new_material_lists(), center)
+            if display_list is None:
+                skipped["no display list loads its own textures for a new material"] += 1
+                placement_lost += 1
+                continue
+        else:
+            mat = materials[mat_index]
+            texture_width, texture_height = mat["w"], mat["h"]
+            uv_mode = _uv_mode(mesh, polygon, uv_modes)
+            display_list = closest_display_list(candidates(mat_index), center)
+            if display_list is None:
+                display_list = switch_display_list(mat_index, center)
+                switched = display_list is not None
+            if display_list is None:
+                skipped[f"no display list ends with this texture: {mat['texture']}"] += 1
+                placement_lost += 1
+                continue
 
         list_points = display_points.get(display_list)
         new_vertex_file = file_of(list_points[0])[0] if list_points else vertex_files[0][0]
@@ -580,10 +699,7 @@ def write_back_scene(
         for vertex_index, game_position, uv in zip(
             polygon.vertices, game_positions, polygon.loop_uvs
         ):
-            mat = materials[mat_index]
-            raw_uv = uv_to_raw(
-                _uv_mode(mesh, polygon, uv_modes), mat["w"], mat["h"], uv[0], uv[1]
-            )
+            raw_uv = uv_to_raw(uv_mode, texture_width, texture_height, uv[0], uv[1])
             if not obj["new"][vertex_index]:
                 original_index = obj["orig_indices"][vertex_index]
                 old_uv = current_uv(original_index)
@@ -605,7 +721,10 @@ def write_back_scene(
                 references.append(("new", file_name, new_index))
             else:
                 all_original_unchanged = False
-                if new_color == "nearest":
+                if new_color == "nearest" or (
+                    new_material is not None and list_prelit.get(display_list, True)
+                ):
+                    # Pre-lit scenery stores lighting in vertex colours: borrow the nearest.
                     color = nearest_color(display_list, game_position)
                 else:
                     normal = polygon.normal if flat else mesh.vertices[vertex_index].normal
@@ -631,7 +750,11 @@ def write_back_scene(
                 vertex_hash >> 32, vertex_hash & 0xFFFFFFFF,
             )
         commands += struct.pack("<II", 0x05000000 | (2 << 8) | 4, 0)
-        if switched:
+        if new_material is not None:
+            new_material_appends[display_list][texture_path] += commands
+            new_texture_sizes[texture_path] = (texture_width, texture_height)
+            new_material_count += 1
+        elif switched:
             switched_appends[display_list][mat_index] += commands
             switched_count += 1
         else:
@@ -644,6 +767,25 @@ def write_back_scene(
             if block is None:
                 raise RuntimeError(f"Texture switch block disappeared for {display_list}")
             appends[display_list] += block + commands
+    kept_combiner_lists = 0
+    for display_list, by_texture in sorted(new_material_appends.items()):
+        texture, combiner, enable = restore_state(display_list)
+        section = bytearray()
+        if combiner is not None:
+            section += struct.pack("<II", *NEW_MATERIAL_COMBINER)
+        else:
+            kept_combiner_lists += 1
+        if enable is not None:
+            section += struct.pack("<II", 0xD7000002, 0xFFFFFFFF)
+        for texture_path, commands in sorted(by_texture.items()):
+            section += _texture_load_commands(texture_path, *new_texture_sizes[texture_path])
+            section += commands
+        section += texture
+        if combiner is not None:
+            section += combiner
+        if enable is not None:
+            section += enable
+        appends[display_list] += section
     placement_lost += nontri
 
     modifications = {}
@@ -721,6 +863,8 @@ def write_back_scene(
         "vertices_added": sum(len(records) for records in new_vertex_data.values()),
         "triangles_neutralized": neutralized,
         "texture_switches_copied": switched_count,
+        "new_material_triangles": new_material_count,
+        "new_material_lists_without_combiner": kept_combiner_lists,
         "placement_lost": placement_lost,
         "nontriangles": nontri,
         "conflicts": conflicts,
@@ -736,6 +880,15 @@ def write_back_scene(
     ]
     if switched_count:
         result_lines.append(f"  of those, {switched_count} placed with a copied texture switch")
+    if new_material_count:
+        result_lines.append(
+            f"  of those, {new_material_count} use new images ({len(new_texture_sizes)} textures)"
+        )
+    if kept_combiner_lists:
+        result_lines.append(
+            f"WARNING {kept_combiner_lists} display lists with new images don't set their own "
+            "colour mixing; the new images may pick up the surrounding surface's tint"
+        )
     if holes:
         result_lines.append(
             f"WOULD LEAVE HOLES: {placement_lost} triangles could not be placed "
@@ -770,6 +923,7 @@ def write_back_scene(
         stats=stats,
         blocked=blocked,
         written=bool(modifications) and not dry_run and not blocked and output_path is not None,
+        new_textures_used=set(new_texture_sizes),
     )
 
 

@@ -181,7 +181,10 @@ class VIEW3D_PT_ship_scene_modder(Panel):
             row = paint.row(align=True)
             row.operator("ship_scene_modder.reload_paint_textures", icon="FILE_REFRESH")
             row.operator("ship_scene_modder.open_textures_folder", text="", icon="FILE_FOLDER")
-            if settings.asset_kind == "character":
+            if settings.asset_kind == "character" or (
+                (settings.asset_kind or "scene") == "scene"
+                and settings.asset_scope == "scenes/nonmq"
+            ):
                 paint.operator(
                     "ship_scene_modder.new_image_material", icon="MATERIAL"
                 )

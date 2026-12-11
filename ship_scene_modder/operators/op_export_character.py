@@ -135,8 +135,8 @@ def material_image(material):
 class NewTextures:
     """Images used by new (non-game) materials, each written as its own texture."""
 
-    def __init__(self, scene):
-        self.folder = f"objects/{scene}"
+    def __init__(self, scene, folder=None):
+        self.folder = folder or f"objects/{scene}"
         self.images = {}
 
     def add(self, material):

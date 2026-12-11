@@ -21,7 +21,7 @@ but the order can change. Ideas and help are welcome; see [CONTRIBUTING.md](CONT
 
 ## Next
 
-1. **Brand-new materials on scenes, rooms and static objects**, not only characters.
+1. **Brand-new materials on single rooms and static objects.** (Characters and full scenes already work.)
 2. **Normal maps on every renderer**: DirectX 11 (Windows), Metal (macOS), Vulkan, and any other renderer 2S2H
    supports, not only OpenGL.
 3. **Animation editing and export.** Edit the game's animations, or make new ones, in Blender and write them back into a

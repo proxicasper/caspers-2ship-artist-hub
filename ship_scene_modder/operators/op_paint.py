@@ -379,13 +379,34 @@ def _character_part(context):
     return obj
 
 
+def _new_material_target(context):
+    """The active object if new image materials can be exported from it: a character part,
+    or a mesh in an imported full scene's visual collection."""
+    obj = _character_part(context)
+    if obj is not None:
+        return obj
+    obj = context.active_object
+    settings = context.scene.ship_scene_modder
+    if (
+        obj is None
+        or obj.type != "MESH"
+        or (settings.asset_kind or "scene") != "scene"
+        or settings.asset_scope != "scenes/nonmq"
+    ):
+        return None
+    collection = bpy.data.collections.get(settings.visual_collection_name)
+    if collection is None or obj.name not in collection.all_objects:
+        return None
+    return obj
+
+
 class SHIP_SCENEMODDER_OT_new_image_material(Operator):
     bl_idname = "ship_scene_modder.new_image_material"
     bl_label = "New Image Material"
     bl_description = (
-        "Make a new material from an image and add it to the active part. In Edit Mode "
-        "it is assigned to the selected faces. The image is copied into the project's "
-        "images folder"
+        "Make a new material from an image and add it to the active character part or "
+        "scene mesh. In Edit Mode it is assigned to the selected faces. The image is copied "
+        "into the project's images folder"
     )
     bl_options = {"REGISTER", "UNDO"}
 
@@ -395,7 +416,7 @@ class SHIP_SCENEMODDER_OT_new_image_material(Operator):
 
     @classmethod
     def poll(cls, context):
-        return _character_part(context) is not None
+        return _new_material_target(context) is not None
 
     def invoke(self, context, _event):
         images = project_subfolder("images")
@@ -405,7 +426,7 @@ class SHIP_SCENEMODDER_OT_new_image_material(Operator):
         return {"RUNNING_MODAL"}
 
     def execute(self, context):
-        obj = _character_part(context)
+        obj = _new_material_target(context)
         source = Path(bpy.path.abspath(self.filepath))
         if not source.is_file():
             self.report({"ERROR"}, "Choose an image file")

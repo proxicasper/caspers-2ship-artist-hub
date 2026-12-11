@@ -26,8 +26,9 @@ team. The Legend of Zelda and Majora's Mask are trademarks of Nintendo.*
   mouth textures that change at runtime all come in the way the game draws them.
 - **Edit scenes and write them back.** Move, add or delete geometry in a scene and export it. Collision (where Link
   can walk) is imported as its own colour-coded collection and exported separately.
-- **Edit characters and write them back.** Reshape a character's mesh, change its UVs and vertex colours, give
-  faces brand-new materials with your own images, and export it as a custom model. Animations keep working.
+- **Edit characters and write them back.** Reshape a character's mesh, change its UVs and vertex colours, and export
+  it as a custom model. Animations keep working.
+- **Brand-new materials.** Put your own images on characters and scenes.
 - **Swappable parts.** Hands holding items, sheathed swords, shields and similar parts are imported as hidden
   objects on the bone they attach to. Show them to check how your edits look with them.
 - **Expression preview.** Faces whose eyes or mouth change in the game get an *Expression Preview* dropdown in the
@@ -178,12 +179,13 @@ Things to know before you paint:
 - **Shiny surfaces ignore UVs.** A few reflective surfaces (some metal and shields) get their texture coordinates from
   the camera every frame, so their UVs have no effect in the game.
 
-### Brand-new materials (characters)
+### Brand-new materials (characters and scenes)
 
-You can give faces a completely new image, not just repaint an existing one:
+You can give faces a completely new image, not just repaint an existing one. This works on characters and on scenes
+imported with **Import Scene + Collision** (not yet on single rooms or static objects).
 
-1. Select a part of the character and click **New Image Material** in the **Textures** box. Pick a PNG; it's copied
-   into the project's `images/` folder.
+1. Select a character part or the scene mesh and click **New Image Material** in the **Textures** box. Pick a PNG;
+   it's copied into the project's `images/` folder.
 2. In Edit Mode the new material goes straight onto the selected faces. Otherwise, select faces later and click
    **Assign** in Blender's Material panel.
 3. UV-unwrap those faces onto the image. The image repeats outside the 0–1 UV square.
@@ -197,7 +199,11 @@ Good to know:
   mixing; on those the export warns that the new material may pick up that part's tint.
 - Put new materials on parts that load their own textures (torso, head, shins and so on). Small swappable pieces
   such as sword hilts borrow textures from the part drawn before them; the export tells you if you picked one.
-- New materials can't have normal maps yet, and they only work on characters for now.
+- **Scenes:** the game gets its shading on scenery from the vertices, either from the game's lights or, in some areas
+  (Woodfall Temple, Snowhead Temple, Great Bay Coast, fairy fountains, ...), from shading baked into vertex colours.
+  New-image faces keep the shading of the faces they replace; brand-new geometry borrows it from the nearest original
+  vertex. Blender's preview shows the plain image without that shading, so expect it a little darker in the game.
+- New materials can't have normal maps yet, and they don't work on single rooms or static objects yet.
 
 ### Previewing animations
 
@@ -229,7 +235,8 @@ differently from Blender. Editing animations and exporting them to the game is o
 
 What's planned is in the [roadmap](ROADMAP.md).
 
-- Brand-new materials on scenes and static objects (characters only for now), and normal maps on new materials.
+- Brand-new materials on single rooms and static objects (characters and full scenes work), and normal maps on new
+  materials.
 - Changing a character's skeleton (adding, removing or moving bones), and editing animations.
 - Characters built from "skin" or "curve" limbs (3 of 214 skeletons, including Epona); they're marked unsupported in
   the list.
@@ -263,9 +270,9 @@ Normal Map** in the sidebar's **Textures** box. A flat `<texture>_nrm.png` appea
 the colour texture; paint it (or replace it with one baked in Substance, Blender, etc.) and click **Reload
 Textures**. It can be any size. Export writes it automatically.
 
-**Where they show up:** the game lights characters and most objects, and those react to normal maps. Most scenery
-(towns, dungeons) has its lighting baked into the model, so normal maps don't change it; the button tells you when a
-material is like that. For eyes and mouths, a normal map only shows with the default expression.
+**Where they show up:** on surfaces the game lights itself: characters, most objects, and much of the scenery (Clock
+Town, for example). Some areas (Woodfall Temple, Snowhead Temple, Great Bay Coast, fairy fountains, ...) have their
+lighting baked into the model, so normal maps don't change them; the button tells you when a material is like that. For eyes and mouths, a normal map only shows with the default expression.
 
 Normal maps are read **OpenGL-style** (green means "facing up"), the convention used by Blender, Krita and Substance
 Painter's OpenGL export. Maps from DirectX-style tools have green inverted; turn on **Flip Green Channel** when
