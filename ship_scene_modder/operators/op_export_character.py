@@ -55,7 +55,7 @@ from ..core.uv_mapping import mode_key, uv_to_raw
 GAME_SCALE = 0.01
 JOINT_TOLERANCE = 0.5 * GAME_SCALE  # half a game unit
 MOVED_TOLERANCE = 1.0  # game units; moved lit vertices get recomputed normals
-_OWN_CONTEXT_SOURCES = {"limb", "name", "far_lod", "mask"}
+_OWN_CONTEXT_SOURCES = {"limb", "name", "far_lod", "mask", "held"}
 
 
 def _collection_objects(collection):
@@ -295,6 +295,12 @@ class _PartExport:
         )
         self.weight_fixes = 0
         self.list_vertex_colors = self._list_lighting()
+        placement = obj.get("ship_part_placement")
+        if placement is not None:
+            # Items the game places in code (a stick in the hand): undo that placement.
+            matrix = Matrix([list(placement[row * 4:row * 4 + 4]) for row in range(4)])
+            pose_inverse = list(pose_inverse)
+            pose_inverse[self.own] = matrix.inverted() @ pose_inverse[self.own]
         self.triangles = self._triangles(armature, pose_inverse, slot_of, bone_index)
 
     def _list_lighting(self):

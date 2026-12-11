@@ -6,6 +6,7 @@ these in from code, drawing them in the space of the limb they replace, so the
 importer attaches each one to that limb's bone.
 """
 
+import math
 import os
 import struct
 from collections import Counter
@@ -188,4 +189,62 @@ def player_masks(object_name: str) -> tuple:
 
 def folder_of(path: str) -> str:
     return path.rsplit("/", 1)[0] + "/"
+
+
+# Items Human Link holds that the game places in code (z_player_lib, z_arms_hook): label,
+# display lists, the limb part they follow ("" = between the hands, like a lifted bomb),
+# then the game's own placement in that limb's space: translation, Matrix_RotateZYX
+# angles (x, y, z as binary angles) and scale.
+HELD_ITEMS = (
+    ("DekuStick", "objects/gameplay_keep/gDekuStickDL", "LeftHand",
+     (-428.26, 267.2, -33.82), (-0x8000, 0, 0x4000), (1.0, 1.0, 1.0)),
+    ("BottleGlass", "objects/gameplay_keep/gBottleGlassDL", "LeftHand",
+     (0.0, 0.0, 0.0), (0, 0, 0), (1.0, 1.0, 1.0)),
+    ("BottleContents", "objects/gameplay_keep/gBottleContentsDL", "LeftHand",
+     (0.0, 0.0, 0.0), (0, 0, 0), (1.0, 1.0, 1.0)),
+    ("Bowstring", "objects/object_link_child/object_link_child_DL_017818", "RightHand",
+     (-35.0, -395.0, 0.0), (0, 0, 0), (1.0, 1.0, 1.0)),
+    ("HookshotTip", "objects/object_link_child/object_link_child_DL_01D960", "RightHand",
+     (50.0, 850.0, 0.0), (0, -0x4000, -0x4000), (1.0, 1.0, 1.0)),
+    # The chain is stretched from the tip back to the hand; shown at its resting length.
+    ("HookshotChain", "objects/gameplay_keep/gHookshotChainDL", "RightHand",
+     (50.0, 850.0, 0.0), (0x4000, 0, 0), (1.5, 1.5, 0.5)),
+    ("FirstPersonHand", "objects/object_link_child/object_link_child_DL_018490", "RightHand",
+     (0.0, 0.0, 0.0), (0, 0, 0), (1.0, 1.0, 1.0)),
+    ("FirstPersonHookshotHand", "objects/object_link_child/object_link_child_DL_017B40",
+     "RightHand", (0.0, 0.0, 0.0), (0, 0, 0), (1.0, 1.0, 1.0)),
+    # Bombs face the camera in the game; shown facing forward.
+    ("BombBody", "objects/gameplay_keep/gBombBodyDL", "",
+     (0.0, 0.0, 0.0), (0x4000, 0, 0), (1.0, 1.0, 1.0)),
+    ("BombCap", "objects/gameplay_keep/gBombCapDL", "",
+     (0.0, 0.0, 0.0), (0, 0, 0), (1.0, 1.0, 1.0)),
+    ("Bombchu", "objects/gameplay_keep/gBombchuDL", "",
+     (0.0, 0.0, 0.0), (0, 0, 0), (1.0, 1.0, 1.0)),
+)
+
+
+def held_items(object_name: str) -> tuple:
+    """The code-placed items a character holds, if any (see ``HELD_ITEMS``)."""
+    return HELD_ITEMS if object_name in MASK_WEARERS else ()
+
+
+def placement_matrix(translation, rotation, scale) -> list[list[float]]:
+    """Game-space 4x4 (column vectors) of Matrix_Translate, Matrix_RotateZYX, Matrix_Scale."""
+    def axis(index, angle):
+        radians = angle * math.pi / 32768.0
+        c, s = math.cos(radians), math.sin(radians)
+        a, b = [(1, 2), (2, 0), (0, 1)][index]
+        m = [[1.0 if i == j else 0.0 for j in range(3)] for i in range(3)]
+        m[a][a], m[a][b], m[b][a], m[b][b] = c, -s, s, c
+        return m
+
+    def mul(p, q):
+        return [[sum(p[i][k] * q[k][j] for k in range(3)) for j in range(3)] for i in range(3)]
+
+    x, y, z = rotation
+    r = mul(mul(axis(2, z), axis(1, y)), axis(0, x))
+    return [
+        [r[i][0] * scale[0], r[i][1] * scale[1], r[i][2] * scale[2], translation[i]]
+        for i in range(3)
+    ] + [[0.0, 0.0, 0.0, 1.0]]
 

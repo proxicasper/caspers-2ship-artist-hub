@@ -56,7 +56,9 @@ from ship_scene_modder.core.character_parts import (
     bone_from_matrix_refs,
     bone_from_name,
     folder_of,
+    held_items,
     limb_part_names,
+    placement_matrix,
     player_masks,
 )
 from ship_scene_modder.core.tpose_retarget import (
@@ -1285,6 +1287,20 @@ class ReferencePipelineTests(unittest.TestCase):
         self.assertTrue(all(path.startswith("objects/") for _label, path in masks))
         self.assertEqual(player_masks("object_link_nuts"), ())
         self.assertEqual(folder_of("objects/gameplay_keep/gDekuMaskDL"), "objects/gameplay_keep/")
+
+    def test_held_item_placement_matches_game_matrix_order(self):
+        # Matrix_Translate then Matrix_RotateZYX(x, y, z): T * Rz * Ry * Rx, column vectors.
+        matrix = placement_matrix((10.0, 20.0, 30.0), (0x4000, 0, 0), (1.0, 1.0, 2.0))
+        def apply(point):
+            return [round(sum(matrix[row][k] * value for k, value in enumerate(point + [1.0])), 6)
+                    for row in range(3)]
+        self.assertEqual(apply([0.0, 0.0, 1.0]), [10.0, 18.0, 30.0])  # +Z (x2) turns to -Y
+        stick = placement_matrix((0.0, 0.0, 0.0), (-0x8000, 0, 0x4000), (1.0, 1.0, 1.0))
+        tip = [round(sum(stick[row][k] * v for k, v in enumerate([0.0, 1.0, 0.0, 1.0])), 6)
+               for row in range(3)]
+        self.assertEqual(tip, [1.0, 0.0, 0.0])  # the stick's +Y length runs along the hand's +X
+        self.assertEqual(len(held_items("object_link_child")), 11)
+        self.assertEqual(held_items("object_link_goron"), ())
 
     def test_parser_follows_calls_into_shared_folders(self):
         def resource(tag, payload_offset, payload):

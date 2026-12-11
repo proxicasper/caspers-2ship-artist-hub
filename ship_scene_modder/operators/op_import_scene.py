@@ -17,7 +17,9 @@ from ..core.character_parts import (
     bone_from_matrix_refs,
     bone_from_name,
     folder_of,
+    held_items,
     limb_part_names,
+    placement_matrix,
     player_masks,
     PLAYER_MASKS,
 )
@@ -900,7 +902,11 @@ def _parse_character_attachments(archive, scene, skeleton):
     matrix_limb_order = _matrix_limb_order(skeleton)
     attachments = []
     skipped = []
+    items = held_items(scene)
+    placed_lists = {item[1] for item in items}
     for display_list in display_lists:
+        if display_list in placed_lists:
+            continue
         try:
             scene_data = parse_scene(
                 archive,
@@ -918,7 +924,7 @@ def _parse_character_attachments(archive, scene, skeleton):
         except (ValueError, KeyError, IndexError, struct.error) as exc:
             skipped.append(f"{display_list.rsplit('/', 1)[-1]}: {exc}")
             continue
-        attachments.append((display_list, limb_index, source, scene_data, decoded))
+        attachments.append((display_list, limb_index, source, scene_data, decoded, None))
 
     # Masks the character wears, on its head bone.
     masks = player_masks(scene)
@@ -944,7 +950,32 @@ def _parse_character_attachments(archive, scene, skeleton):
         except (ValueError, KeyError, IndexError, struct.error) as exc:
             skipped.append(f"{label} mask: {exc}")
             continue
-        attachments.append((display_list, head, "mask", scene_data, decoded))
+        attachments.append((display_list, head, "mask", scene_data, decoded, None))
+
+    # Items the game places in code relative to a hand (or between the hands).
+    part_names = limb_part_names([limb.resource_path for limb in skeleton.limbs])[1]
+    for label, display_list, part, translation, rotation, scale in items:
+        limb_index = part_names.index(part) if part in part_names else 0 if not part else None
+        if limb_index is None:
+            continue
+        try:
+            if archive.read_entry(display_list) is None:
+                continue
+            scene_data = parse_scene(
+                archive,
+                scene,
+                resource_folder="objects",
+                display_lists=(display_list,),
+                follow_folders=SHARED_FOLDERS + (folder_of(display_list),),
+            )
+            if not scene_data["faces"]:
+                continue
+            decoded = _decode_scene_textures(archive, scene_data["materials"])
+        except (ValueError, KeyError, IndexError, struct.error) as exc:
+            skipped.append(f"{label}: {exc}")
+            continue
+        placement = (label, part, placement_matrix(translation, rotation, scale))
+        attachments.append((display_list, limb_index, "held", scene_data, decoded, placement))
     return attachments, skipped
 
 
@@ -969,15 +1000,23 @@ def _create_attachment_objects(
     collections = {}
 
     def collection_for(source):
-        suffix = {"far_lod": "_FarLOD", "mask": "_Masks"}.get(source, "_Attachments")
+        suffix = {"far_lod": "_FarLOD", "mask": "_Masks", "held": "_Items"}.get(
+            source, "_Attachments"
+        )
         if suffix not in collections:
             collections[suffix] = bpy.data.collections.new(base_name + suffix)
             parent_collection.children.link(collections[suffix])
         return collections[suffix]
 
-    for display_list, limb_index, source, scene_data, decoded in attachments:
+    for display_list, limb_index, source, scene_data, decoded, placement in attachments:
         collection = collection_for(source)
         basename = display_list.rsplit("/", 1)[-1]
+        part_matrix = None
+        limb_poses = pose_matrices
+        if placement is not None:
+            part_matrix = _part_placement(placement, limb_index, pose_matrices, bone_names)
+            limb_poses = list(pose_matrices)
+            limb_poses[limb_index] = pose_matrices[limb_index] @ part_matrix
         obj = _create_limb_visual_object(
             context,
             collection,
@@ -986,7 +1025,7 @@ def _create_attachment_objects(
             limb_index,
             None,
             bone_names,
-            pose_matrices,
+            limb_poses,
             matrix_limb_order,
             scene_data,
             decoded,
@@ -994,8 +1033,9 @@ def _create_attachment_objects(
             material_cache,
             created_images,
             created_materials,
-            object_name=f"{scene}_{ {'far_lod': 'lod', 'mask': 'mask'}.get(source, 'part')}_"
-            + (_mask_label(display_list) if source == "mask" else basename),
+            object_name=f"{scene}_{ {'far_lod': 'lod', 'mask': 'mask', 'held': 'item'}.get(source, 'part')}_"
+            + (_mask_label(display_list) if source == "mask"
+               else placement[0] if placement is not None else basename),
         )
         if obj is None:
             continue
@@ -1003,6 +1043,9 @@ def _create_attachment_objects(
         obj["ship_root_dls"] = [display_list]
         obj["ship_attach_bone"] = bone_names[limb_index]
         obj["ship_attach_source"] = source
+        if part_matrix is not None:
+            # The game's placement of the item in its bone's space; export undoes it.
+            obj["ship_part_placement"] = [value for row in part_matrix for value in row]
         obj.hide_render = True
         layer_collection = _find_layer_collection(
             context.view_layer.layer_collection, collection
@@ -1010,6 +1053,34 @@ def _create_attachment_objects(
         if layer_collection is not None:
             obj.hide_set(True)
     return collections
+
+
+_GAME_TO_BLENDER = Matrix((
+    (GAME_SCALE, 0.0, 0.0, 0.0),
+    (0.0, 0.0, -GAME_SCALE, 0.0),
+    (0.0, GAME_SCALE, 0.0, 0.0),
+    (0.0, 0.0, 0.0, 1.0),
+))
+# Lifted items are shown this far in front of the hands (game units).
+_HELD_FORWARD = 800.0
+
+
+def _part_placement(placement, limb_index, pose_matrices, bone_names):
+    """Blender-space matrix placing an item in its bone's rest space."""
+    _label, part, game_matrix = placement
+    local = _GAME_TO_BLENDER @ Matrix(game_matrix) @ _GAME_TO_BLENDER.inverted()
+    if part:
+        return local
+    # Between the hands, like a lifted bomb, in front of the character.
+    hands = [
+        pose_matrices[index].translation
+        for index, name in enumerate(bone_names)
+        if name.endswith(("LeftHand", "RightHand"))
+    ]
+    middle = sum(hands, Vector()) / len(hands) if hands else Vector()
+    middle += Vector(_game_to_blender((0.0, 0.0, _HELD_FORWARD)))
+    world = Matrix.Translation(middle) @ local
+    return pose_matrices[limb_index].inverted() @ world
 
 
 def _mask_label(display_list):
@@ -1380,6 +1451,7 @@ class SHIP_SCENEMODDER_OT_import_scene(Operator):
                                 "far_lod",
                                 far_data,
                                 _decode_scene_textures(archive, far_data["materials"]),
+                                None,
                             ))
                 else:
                     yield 0.05, "Reading display lists"

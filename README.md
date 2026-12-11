@@ -37,6 +37,11 @@ team. The Legend of Zelda and Majora's Mask are trademarks of Nintendo.*
   Swords live in a file the game shares, so an edit to them shows everywhere the game draws them. Extra pieces a few
   masks add in code (the Bunny Hood's ears, the Great Fairy's Mask hair, bubbles, the Blast Mask's flash) aren't
   imported.
+- **Hand-held items.** The Deku Stick, bottle, bowstring, hookshot tip and chain, first-person hands, bombs and
+  Bombchus are in the hidden `…_Items` collection, placed where the game draws them (bombs float in front of the
+  chest, where the game puts lifted items between the hands). Most live in a shared file, so an edit shows
+  everywhere they appear. The arrow is its own small skeleton: import `gameplay_keep_Skel_014560` from the
+  Characters list. Normal maps work on items and masks like on any other part.
 - **Expression preview.** Faces whose eyes or mouth change in the game get an *Expression Preview* dropdown in the
   panel, so you can check your face UVs against every expression.
 - **Paint textures** in Photoshop, Procreate or any other app, at any resolution, and load them back.
@@ -149,7 +154,7 @@ if you don't want to skip ahead in your playthrough.
   brand-new image of your own (see [Brand-new materials](#brand-new-materials)).
 - **Only parts you changed are exported.** Everything else in the game stays as it was.
 - **Swappable parts are separate objects.** Hand, sword and shield variants live in the hidden `…_Attachments`
-  collection, Link's masks in `…_Masks`, and the far-away low-detail meshes in `…_FarLOD`. Edit them like any other
+  collection, Link's masks in `…_Masks`, his hand-held items in `…_Items`, and the far-away low-detail meshes in `…_FarLOD`. Edit them like any other
   part.
 - **Every form shares one bone layout.** Link's forms all have the same 21 bones, because the same animations drive
   all of them. That's why Deku Link has a sword-sheath bone even though nothing is attached to it. You can still

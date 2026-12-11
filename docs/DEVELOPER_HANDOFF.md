@@ -137,7 +137,10 @@ candidates (`segment_textures`).
   Human Link also gets the 24 worn masks (`PLAYER_MASKS`, the order of `D_801C0B20` in `z_player_lib.c`) on the head
   limb in a hidden `…_Masks` collection (source `mask`, which uses the head's matrix context on export). The parser's
   `follow_folders` loads vertex arrays and walks calls inside other folders: `objects/gameplay_keep/` always (the
-  Kokiri and Razor Swords), plus each mask's own folder.
+  Kokiri and Razor Swords), plus each mask's own folder. Items the game places in code (`HELD_ITEMS`: Deku Stick,
+  bottle, bowstring, hookshot tip/chain, first-person hands, bombs, Bombchu) go in a hidden `…_Items` collection;
+  `placement_matrix` rebuilds the game's Translate · RotateZYX · Scale, the Blender-space result is stored as
+  `ship_part_placement`, folded into the bone's pose on import and inverted on export (source `held`).
 - Stored for export: pose matrices, bone names and matrix-slot order on the armature; per face `ship_src_dl` and
   `ship_src_offset`; per vertex `orig_index` and `ship_explicit_matrix`; per material the texture, palette, lighting,
   segment, UV mode (JSON), size and expression candidates. Vertex colours are written through `color_srgb` so bytes
