@@ -67,18 +67,21 @@ def _visual_mesh_inputs(context, scene_data, scene, collection_name=None):
         ]
         uv_layer = mesh.uv_layers.active
         polygons = []
-        for polygon in mesh.polygons:
+        # Quads and n-gons are split the way Blender displays them (the game only draws
+        # triangles); triangles come through unchanged. The mesh itself is not modified.
+        mesh.calc_loop_triangles()
+        for triangle in mesh.loop_triangles:
             loop_uvs = tuple(
                 tuple(float(value) for value in uv_layer.data[loop_index].uv)
-                for loop_index in polygon.loop_indices
+                for loop_index in triangle.loops
             ) if uv_layer is not None else ()
             polygons.append(
                 MeshPolygon(
-                    tuple(polygon.vertices),
-                    polygon.material_index,
+                    tuple(triangle.vertices),
+                    triangle.material_index,
                     loop_uvs,
-                    tuple(float(value) for value in polygon.normal),
-                    polygon.use_smooth,
+                    tuple(float(value) for value in triangle.normal),
+                    triangle.use_smooth,
                 )
             )
         result.append(
@@ -132,17 +135,20 @@ def _collision_mesh_data(context, scene):
                 -float(world.y) / _GAME_SCALE,
             ))
         flag_attribute = mesh.attributes.get("col_flags")
-        for polygon in mesh.polygons:
-            triangles.append(tuple(base_index + index for index in polygon.vertices))
+        # Collision is triangles only: quads and n-gons are split here, and each piece keeps
+        # its face's surface type and flags.
+        mesh.calc_loop_triangles()
+        for triangle in mesh.loop_triangles:
+            triangles.append(tuple(base_index + index for index in triangle.vertices))
             material = (
-                mesh.materials[polygon.material_index]
-                if 0 <= polygon.material_index < len(mesh.materials)
+                mesh.materials[triangle.material_index]
+                if 0 <= triangle.material_index < len(mesh.materials)
                 else None
             )
             match = _MATERIAL_TYPE.search(material.name) if material else None
             surface_types.append(int(match.group(1)) if match else None)
             flags.append(
-                int(flag_attribute.data[polygon.index].value)
+                int(flag_attribute.data[triangle.polygon_index].value)
                 if flag_attribute is not None else 0
             )
     return vertices, triangles, surface_types, flags
@@ -195,9 +201,10 @@ def collision_vertex_count(context, scene):
                 float(world.z) / _GAME_SCALE,
                 -float(world.y) / _GAME_SCALE,
             ))
+        obj.data.calc_loop_triangles()
         triangles.extend(
-            tuple(base_index + index for index in polygon.vertices)
-            for polygon in obj.data.polygons
+            tuple(base_index + index for index in triangle.vertices)
+            for triangle in obj.data.loop_triangles
         )
     return len(_usable_collision_vertices(vertices, triangles))
 
