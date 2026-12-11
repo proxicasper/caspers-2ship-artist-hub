@@ -8,6 +8,7 @@ but the order can change. Ideas and help are welcome; see [CONTRIBUTING.md](CONT
 - Scan `mm.o2r` and browse scenes, rooms, characters, objects and single meshes.
 - Import scenes with collision, static objects, and characters with a rigged T-pose skeleton and swappable parts
   (hands, swords, shields).
+- Link's equipment: shields, swords (Kokiri and Razor included) and all 24 masks can be edited. Verified in the game.
 - Exact UVs, including the game's clamp/mirror/repeat texture modes.
 - Character editing and export: move, add or delete geometry, reweight to other bones, change UVs. Verified in the
   game.

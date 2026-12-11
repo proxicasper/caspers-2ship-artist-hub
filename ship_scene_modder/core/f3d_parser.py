@@ -91,6 +91,7 @@ def parse_scene(
     display_lists: Optional[Iterable[str]] = None,
     merge_identical_roots: bool = False,
     segment_vertices: Optional[Dict[int, Tuple[str, list]]] = None,
+    follow_folders: Iterable[str] = (),
 ) -> Dict[str, Any]:
     """Parse a scene or object resource group and retain source command offsets.
 
@@ -105,7 +106,12 @@ def parse_scene(
     ``segment_vertices`` maps a runtime segment to ``(name, records)``: vertex records the
     game builds while playing (a skin mesh's segment 8). G_VTX loads from that segment read
     them, and they are listed after the archive's vertex arrays under ``name``.
+
+    ``follow_folders`` (such as ``("objects/gameplay_keep/",)``) lets the walk enter lists
+    in those shared folders that this group's lists call (Link's Kokiri Sword); their
+    vertex arrays are read when first loaded and listed after the others.
     """
+    follow_prefixes = tuple(follow_folders)
     prefix = f"{resource_folder}/{scene}/"
     selected_display_lists = (
         None if display_lists is None else sorted(set(display_lists))
@@ -121,7 +127,9 @@ def parse_scene(
     vertex_bases: Dict[str, int] = {}
     vertex_files = []
     vertex_count = 0
-    for name in vertex_names:
+
+    def add_vertex_array(name: str) -> None:
+        nonlocal vertex_count
         data = _read_entry(archive, name)
         if data is None or len(data) < VERTEX_DATA_OFFSET:
             raise ValueError(f"Truncated vertex resource: {name}")
@@ -137,6 +145,9 @@ def parse_scene(
         vertex_bases[name] = vertex_count
         vertex_files.append([name, vertex_count, count])
         vertex_count += count
+
+    for name in vertex_names:
+        add_vertex_array(name)
     segment_arrays: Dict[int, str] = {}
     for segment, (name, records) in sorted((segment_vertices or {}).items()):
         vertex_arrays[name] = [tuple(record) for record in records]
@@ -187,7 +198,8 @@ def parse_scene(
     }
     if selected_display_lists is not None:
         display_names.update(
-            name for name in selected_display_lists if name.startswith(prefix)
+            name for name in selected_display_lists
+            if name.startswith(prefix) or (follow_prefixes and name.startswith(follow_prefixes))
         )
     display_names = sorted(display_names)
     display_data = {}
@@ -402,6 +414,13 @@ def parse_scene(
                     count = (word0 >> 12) & 0xFF
                     first_slot = ((word0 >> 1) & 0x7F) - count
                     vertex_name = by_hash.get(target_hash)
+                    if (
+                        vertex_name is not None
+                        and vertex_name not in vertex_arrays
+                        and vertex_name.startswith(follow_prefixes or ("\0",))
+                    ):
+                        add_vertex_array(vertex_name)
+                        vertex_names.append(vertex_name)
                     if vertex_name is None or vertex_name not in vertex_arrays:
                         problems["vertex hash not among this scene's vertex arrays"] += 1
                     elif first_slot < 0 or word1 % 16 or word1 // 16 + count > len(vertex_arrays[vertex_name]):
@@ -415,6 +434,14 @@ def parse_scene(
                             )
                 elif opcode in CALL_COMMANDS:
                     target = by_hash.get(target_hash)
+                    if (
+                        target is not None
+                        and target not in display_data
+                        and target.startswith(follow_prefixes or ("\0",))
+                    ):
+                        followed = _read_entry(archive, target)
+                        if followed is not None and len(followed) >= DISPLAY_LIST_OFFSET:
+                            display_data[target] = followed
                     if target is None:
                         problems["call hash not found in archive"] += 1
                     elif target in display_data:

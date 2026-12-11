@@ -134,6 +134,10 @@ candidates (`segment_textures`).
   named Left/Right upper arms and thighs, then the toes; with neither, the game's own +Z forward. One object per limb
   deformed by vertex groups, a hidden `…_Attachments` collection (parts not referenced by limbs, placed by name, then
   by their matrix loads, then on the root; `core/character_parts.py`) and a hidden `…_FarLOD` collection.
+  Human Link also gets the 24 worn masks (`PLAYER_MASKS`, the order of `D_801C0B20` in `z_player_lib.c`) on the head
+  limb in a hidden `…_Masks` collection (source `mask`, which uses the head's matrix context on export). The parser's
+  `follow_folders` loads vertex arrays and walks calls inside other folders: `objects/gameplay_keep/` always (the
+  Kokiri and Razor Swords), plus each mask's own folder.
 - Stored for export: pose matrices, bone names and matrix-slot order on the armature; per face `ship_src_dl` and
   `ship_src_offset`; per vertex `orig_index` and `ship_explicit_matrix`; per material the texture, palette, lighting,
   segment, UV mode (JSON), size and expression candidates. Vertex colours are written through `color_srgb` so bytes

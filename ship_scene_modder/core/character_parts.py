@@ -147,3 +147,45 @@ __all__ = [
     "limb_part_names",
     "root_display_lists",
 ]
+
+
+# Masks Human Link wears (z_player_lib D_801C0B20, in mask order). The game draws each in
+# the head limb's space; a few add pieces it places in code (bubbles, Bunny Hood ears, Great
+# Fairy's Mask hair, the Blast Mask's flash).
+PLAYER_MASKS = (
+    ("Truth", "objects/object_mask_truth/object_mask_truth_DL_0001A0"),
+    ("Kafei", "objects/object_mask_kerfay/gKafeisMaskDL"),
+    ("AllNight", "objects/object_mask_yofukasi/object_mask_yofukasi_DL_000490"),
+    ("Bunny", "objects/object_mask_rabit/object_mask_rabit_DL_000610"),
+    ("Keaton", "objects/object_mask_ki_tan/object_mask_ki_tan_DL_0004A0"),
+    ("Garo", "objects/object_mask_json/object_mask_json_DL_0004C0"),
+    ("Romani", "objects/object_mask_romerny/object_mask_romerny_DL_0007A0"),
+    ("CircusLeader", "objects/object_mask_zacho/object_mask_zacho_DL_000700"),
+    ("Postman", "objects/object_mask_posthat/object_mask_posthat_DL_000290"),
+    ("Couple", "objects/object_mask_meoto/object_mask_meoto_DL_0005A0"),
+    ("GreatFairy", "objects/object_mask_bigelf/object_mask_bigelf_DL_0016F0"),
+    ("Gibdo", "objects/object_mask_gibudo/object_mask_gibudo_DL_000250"),
+    ("DonGero", "objects/object_mask_gero/gDonGeroMaskDL"),
+    ("Kamaro", "objects/object_mask_dancer/object_mask_dancer_DL_000EF0"),
+    ("Captain", "objects/object_mask_skj/object_mask_skj_DL_0009F0"),
+    ("Stone", "objects/object_mask_stone/object_mask_stone_DL_000820"),
+    ("Bremen", "objects/object_mask_bree/object_mask_bree_DL_0003C0"),
+    ("Blast", "objects/object_mask_bakuretu/object_mask_bakuretu_DL_0005C0"),
+    ("Scents", "objects/object_mask_bu_san/object_mask_bu_san_DL_000710"),
+    ("Giant", "objects/object_mask_kyojin/object_mask_kyojin_DL_000380"),
+    ("FierceDeity", "objects/gameplay_keep/gFierceDeityMaskDL"),
+    ("Goron", "objects/gameplay_keep/gGoronMaskDL"),
+    ("Zora", "objects/gameplay_keep/gZoraMaskDL"),
+    ("Deku", "objects/gameplay_keep/gDekuMaskDL"),
+)
+MASK_WEARERS = {"object_link_child"}
+
+
+def player_masks(object_name: str) -> tuple:
+    """``(label, display list)`` for the masks a character wears on its head, if any."""
+    return PLAYER_MASKS if object_name in MASK_WEARERS else ()
+
+
+def folder_of(path: str) -> str:
+    return path.rsplit("/", 1)[0] + "/"
+

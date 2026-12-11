@@ -55,7 +55,9 @@ from ship_scene_modder.core.character_parts import (
     attachment_display_lists,
     bone_from_matrix_refs,
     bone_from_name,
+    folder_of,
     limb_part_names,
+    player_masks,
 )
 from ship_scene_modder.core.tpose_retarget import (
     Limb,
@@ -1275,6 +1277,52 @@ class ReferencePipelineTests(unittest.TestCase):
                     + struct.pack("<i", 2) + struct.pack("<BhhhB", 2, 1, 2, 3, 60)
                     + struct.pack("<BhhhB", 3, -4, 5, -6, 40))
         self.assertIn(expected, new)
+
+    def test_player_masks_only_for_human_link(self):
+        masks = player_masks("object_link_child")
+        self.assertEqual(len(masks), 24)
+        self.assertEqual(len({label for label, _path in masks}), 24)
+        self.assertTrue(all(path.startswith("objects/") for _label, path in masks))
+        self.assertEqual(player_masks("object_link_nuts"), ())
+        self.assertEqual(folder_of("objects/gameplay_keep/gDekuMaskDL"), "objects/gameplay_keep/")
+
+    def test_parser_follows_calls_into_shared_folders(self):
+        def resource(tag, payload_offset, payload):
+            header = bytearray(0x40)
+            header[4:8] = tag
+            return bytes(header) + bytes(payload_offset - 0x40) + payload
+
+        vertex_path = "objects/keep/keep_Vtx_0"
+        shared_list = "objects/keep/gSwordDL"
+        own_list = "objects/obj/gHandDL"
+        vertices = struct.pack("<II", 0x19, 3)[0:0] + b"".join(
+            struct.pack("<hhhHhhBBBB", x, 0, 0, 0, 0, 0, 0, 0, 0, 255) for x in (0, 10, 20)
+        )
+        archive = {
+            vertex_path: bytes(bytearray(0x40)[:4]) + b"RRAO" + bytes(0x38)
+            + struct.pack("<II", 0x19, 3) + vertices,
+            shared_list: resource(b"TLDO", 0x48, struct.pack(
+                "<IIIIIIII",
+                (0x32 << 24) | (3 << 12) | (3 << 1), 0, crc64(vertex_path) >> 32,
+                crc64(vertex_path) & 0xFFFFFFFF,
+                (0x05 << 24) | (0 << 16) | (2 << 8) | 4, 0, 0xDF000000, 0,
+            )),
+            own_list: resource(b"TLDO", 0x48, struct.pack(
+                "<IIIIII",
+                0x31000000, 0, crc64(shared_list) >> 32, crc64(shared_list) & 0xFFFFFFFF,
+                0xDF000000, 0,
+            )),
+        }
+        alone = parse_scene(archive, "obj", resource_folder="objects", display_lists=[own_list])
+        self.assertEqual(alone["faces"], [])
+        followed = parse_scene(
+            archive, "obj", resource_folder="objects", display_lists=[own_list],
+            follow_folders=("objects/keep/",),
+        )
+        self.assertEqual(followed["diagnostics"]["problems"], {})
+        self.assertEqual(len(followed["faces"]), 1)
+        self.assertEqual(followed["face_src"][0][0], shared_list)
+        self.assertEqual(followed["vertex_files"], [[vertex_path, 0, 3]])
 
     def test_two_strongest_bones(self):
         self.assertEqual(two_strongest({}), (None, None, 0))

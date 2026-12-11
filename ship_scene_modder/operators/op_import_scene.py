@@ -16,9 +16,15 @@ from ..core.character_parts import (
     attachment_display_lists,
     bone_from_matrix_refs,
     bone_from_name,
+    folder_of,
+    limb_part_names,
+    player_masks,
+    PLAYER_MASKS,
 )
 from ..core.col_codec import parse_collision_header
 from ..core.f3d_parser import parse_scene
+# Shared folders a character's lists may call into (Link's Kokiri and Razor swords).
+SHARED_FOLDERS = ("objects/gameplay_keep/",)
 from ..core.skin import parse_skin_limb
 from ..core.o2r import open_o2r
 from ..paths import game_archive
@@ -901,6 +907,7 @@ def _parse_character_attachments(archive, scene, skeleton):
                 scene,
                 resource_folder="objects",
                 display_lists=(display_list,),
+                follow_folders=SHARED_FOLDERS,
             )
             if not scene_data["faces"]:
                 continue
@@ -912,6 +919,32 @@ def _parse_character_attachments(archive, scene, skeleton):
             skipped.append(f"{display_list.rsplit('/', 1)[-1]}: {exc}")
             continue
         attachments.append((display_list, limb_index, source, scene_data, decoded))
+
+    # Masks the character wears, on its head bone.
+    masks = player_masks(scene)
+    head = next(
+        (index for index, name in enumerate(limb_part_names(
+            [limb.resource_path for limb in skeleton.limbs])[1]) if name == "Head"),
+        None,
+    )
+    for label, display_list in masks if head is not None else ():
+        try:
+            if archive.read_entry(display_list) is None:
+                continue
+            scene_data = parse_scene(
+                archive,
+                scene,
+                resource_folder="objects",
+                display_lists=(display_list,),
+                follow_folders=SHARED_FOLDERS + (folder_of(display_list),),
+            )
+            if not scene_data["faces"]:
+                continue
+            decoded = _decode_scene_textures(archive, scene_data["materials"])
+        except (ValueError, KeyError, IndexError, struct.error) as exc:
+            skipped.append(f"{label} mask: {exc}")
+            continue
+        attachments.append((display_list, head, "mask", scene_data, decoded))
     return attachments, skipped
 
 
@@ -936,7 +969,7 @@ def _create_attachment_objects(
     collections = {}
 
     def collection_for(source):
-        suffix = "_FarLOD" if source == "far_lod" else "_Attachments"
+        suffix = {"far_lod": "_FarLOD", "mask": "_Masks"}.get(source, "_Attachments")
         if suffix not in collections:
             collections[suffix] = bpy.data.collections.new(base_name + suffix)
             parent_collection.children.link(collections[suffix])
@@ -961,7 +994,8 @@ def _create_attachment_objects(
             material_cache,
             created_images,
             created_materials,
-            object_name=f"{scene}_{'lod' if source == 'far_lod' else 'part'}_{basename}",
+            object_name=f"{scene}_{ {'far_lod': 'lod', 'mask': 'mask'}.get(source, 'part')}_"
+            + (_mask_label(display_list) if source == "mask" else basename),
         )
         if obj is None:
             continue
@@ -976,6 +1010,13 @@ def _create_attachment_objects(
         if layer_collection is not None:
             obj.hide_set(True)
     return collections
+
+
+def _mask_label(display_list):
+    return next(
+        (label for label, path in PLAYER_MASKS if path == display_list),
+        display_list.rsplit("/", 1)[-1],
+    )
 
 
 def _find_layer_collection(layer_collection, collection):
@@ -1310,6 +1351,7 @@ class SHIP_SCENEMODDER_OT_import_scene(Operator):
                             scene,
                             resource_folder="objects",
                             display_lists=display_lists,
+                            follow_folders=SHARED_FOLDERS,
                         )
                         limb_textures = _decode_scene_textures(
                             archive, limb_scene_data["materials"]
@@ -1329,6 +1371,7 @@ class SHIP_SCENEMODDER_OT_import_scene(Operator):
                             scene,
                             resource_folder="objects",
                             display_lists=(far_path,),
+                            follow_folders=SHARED_FOLDERS,
                         )
                         if far_data["faces"]:
                             attachments.append((

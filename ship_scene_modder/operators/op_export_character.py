@@ -47,6 +47,7 @@ from .op_moving_bones import blob_resource, moving_bone_modifications, moving_bo
 from .op_export_skin import SkinPartExport
 from ..core.crc64 import crc64
 from ..core.f3d_parser import parse_scene
+from .op_import_scene import SHARED_FOLDERS
 from ..core.skeleton_parser import limb_with_translation
 from ..core.tex_codec import encode_new_texture
 from ..core.uv_mapping import mode_key, uv_to_raw
@@ -54,7 +55,7 @@ from ..core.uv_mapping import mode_key, uv_to_raw
 GAME_SCALE = 0.01
 JOINT_TOLERANCE = 0.5 * GAME_SCALE  # half a game unit
 MOVED_TOLERANCE = 1.0  # game units; moved lit vertices get recomputed normals
-_OWN_CONTEXT_SOURCES = {"limb", "name", "far_lod"}
+_OWN_CONTEXT_SOURCES = {"limb", "name", "far_lod", "mask"}
 
 
 def _collection_objects(collection):
@@ -285,7 +286,12 @@ class _PartExport:
         if not self.root_lists:
             raise ValueError(f"{obj.name}: missing source data; re-import the character")
         self.parse = parse_scene(
-            archive, scene, resource_folder="objects", display_lists=self.root_lists
+            archive, scene, resource_folder="objects", display_lists=self.root_lists,
+            # Lists kept in another object's folder (masks) are followed there.
+            follow_folders=SHARED_FOLDERS + tuple(sorted({
+                path.rsplit("/", 1)[0] + "/" for path in self.root_lists
+                if not path.startswith(f"objects/{scene}/")
+            })),
         )
         self.weight_fixes = 0
         self.list_vertex_colors = self._list_lighting()
