@@ -66,7 +66,8 @@ A normal 2S2H simply ignores them.
   been tested on Linux.
 - **The mods it makes** (scenes, collision, characters, textures) work with every 2S2H graphics backend: OpenGL,
   DirectX 11 and Metal. Most mods use the same resources on every system.
-- **Normal maps** are the exception. The engine patch only covers the **OpenGL** renderer for now. On Windows you can
+- **Normal maps** need the normal-map engine build. It covers all three renderers: OpenGL, DirectX 11 (Windows) and
+  Metal (macOS). OpenGL is tested; DirectX 11 and Metal are new and still need testers. If they give you trouble,
   switch 2S2H to OpenGL in its graphics settings. Builds for every system are on the [Releases page](https://github.com/proxicasper/caspers-2ship-artist-hub/releases).
 
 ## Project folders
@@ -260,7 +261,8 @@ works with stock 2S2H.
    `mm.o2r` you already have into the folder.
 3. Put your mods in **this** install's `mods/` folder, and point the extension's **2S2H mods folder** setting there.
    To bring your progress along, copy your `saves/` folder over.
-4. Normal maps only show with the **OpenGL** renderer for now. On Windows, pick OpenGL in 2S2H's graphics settings.
+4. Normal maps work with every renderer (OpenGL, DirectX 11, Metal). DirectX 11 and Metal are still untested: if you see
+   broken graphics or a crash there, switch to OpenGL in 2S2H's graphics settings and please report it.
 
 The build looks exactly like stock 2S2H except for your normal maps. The engine changes themselves are in
 [engine/normal-maps](engine/normal-maps/README.md).

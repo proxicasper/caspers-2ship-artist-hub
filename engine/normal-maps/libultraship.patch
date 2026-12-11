@@ -1,38 +1,36 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: proxicasper <proxicasper@users.noreply.github.com>
-Date: Thu, 10 Dec 2026 21:07:10 -0500
-Subject: [PATCH] Add tangent-space normal maps to the OpenGL renderer
-
-Lit default-shader draws now look up an optional normal map next to the
-diffuse texture (<texture path>_nrm, RGBA32) and use it to perturb the
-per-pixel lighting from the scene's directional lights. Textures without
-a normal map get a flat 1x1 map, so they render exactly as before.
-
-- Interpreter: keep each lit vertex's model-space normal, position and
-  the first two directional lights; compute tangent-space light vectors
-  per triangle and append them to the vertex buffer (stride 32 -> 64).
-- Texture slot 6 (SHADER_NORMAL_TEXTURE) carries the normal map.
-- Only backends that report SupportsNormalMaps() (OpenGL for now)
-  receive the extra vertex data and texture; DirectX 11 and Metal are
-  unchanged.
-- default.shader.glsl: sample uTexNormal0 and apply the lighting delta.
----
- include/fast/backends/gfx_metal.h           |   2 +-
- include/fast/backends/gfx_opengl.h          |   7 +-
- include/fast/backends/gfx_rendering_api.h   |   5 +
- include/fast/interpreter.h                  |   9 +-
- src/fast/backends/gfx_direct3d11.cpp        |   1 +
- src/fast/backends/gfx_metal.cpp             |   3 +-
- src/fast/backends/gfx_opengl.cpp            |  23 +++
- src/fast/interpreter.cpp                    | 171 +++++++++++++++++++-
- src/fast/shaders/opengl/default.shader.glsl |  74 +++++++++
- 9 files changed, 289 insertions(+), 6 deletions(-)
-
+diff --git a/include/fast/backends/gfx_direct3d_common.h b/include/fast/backends/gfx_direct3d_common.h
+index d5215c2a..8fc03e97 100644
+--- a/include/fast/backends/gfx_direct3d_common.h
++++ b/include/fast/backends/gfx_direct3d_common.h
+@@ -65,6 +65,7 @@ struct ShaderProgramD3D11 {
+     uint8_t numInputs;
+     uint8_t numFloats;
+     bool usedTextures[SHADER_MAX_TEXTURES];
++    bool usesNormals;
+ };
+ 
+ class GfxWindowBackendDXGI;
+@@ -82,6 +83,7 @@ class GfxRenderingAPIDX11 final : public GfxRenderingAPI {
+     struct ShaderProgram* CreateAndLoadNewShader(uint64_t shaderId0, uint64_t shaderId1) override;
+     struct ShaderProgram* LookupShader(uint64_t shaderId0, uint64_t shaderId1) override;
+     void ShaderGetInfo(struct ShaderProgram* prg, uint8_t* numInputs, bool usedTextures[2]) override;
++    bool ShaderUsesNormals(struct ShaderProgram* prg) override;
+     void ClearShaderCache() override;
+     uint32_t NewTexture() override;
+     void SelectTexture(int tile, uint32_t textureId) override;
 diff --git a/include/fast/backends/gfx_metal.h b/include/fast/backends/gfx_metal.h
-index 1d452102..e5ff612e 100644
+index 1d452102..e4bf5d5a 100644
 --- a/include/fast/backends/gfx_metal.h
 +++ b/include/fast/backends/gfx_metal.h
-@@ -118,7 +118,7 @@ struct FrameUniforms {
+@@ -64,6 +64,7 @@ struct ShaderProgramMetal {
+     uint8_t numInputs;
+     uint8_t numFloats;
+     bool usedTextures[SHADER_MAX_TEXTURES];
++    bool usesNormals = false;
+     bool markedForDeletion = false;
+ 
+     // hashed by msaa_level
+@@ -118,7 +119,7 @@ struct FrameUniforms {
  };
  
  struct DrawUniforms {
@@ -41,13 +39,23 @@ index 1d452102..e5ff612e 100644
      simd::float1 prim_depth;
  };
  
+@@ -137,6 +138,7 @@ class GfxRenderingAPIMetal final : public GfxRenderingAPI {
+     ShaderProgram* CreateAndLoadNewShader(uint64_t shaderId0, uint64_t shaderId1) override;
+     ShaderProgram* LookupShader(uint64_t shaderId0, uint64_t shaderId1) override;
+     void ShaderGetInfo(ShaderProgram* prg, uint8_t* numInputs, bool usedTextures[2]) override;
++    bool ShaderUsesNormals(ShaderProgram* prg) override;
+     void ClearShaderCache() override;
+     uint32_t NewTexture() override;
+     void SelectTexture(int tile, uint32_t textureId) override;
 diff --git a/include/fast/backends/gfx_opengl.h b/include/fast/backends/gfx_opengl.h
-index af24c702..34d59221 100644
+index af24c702..7459804c 100644
 --- a/include/fast/backends/gfx_opengl.h
 +++ b/include/fast/backends/gfx_opengl.h
-@@ -30,8 +30,8 @@ struct ShaderProgram {
+@@ -29,9 +29,10 @@ struct ShaderProgram {
+     GLuint openglProgramId;
      uint8_t numInputs;
      bool usedTextures[SHADER_MAX_TEXTURES];
++    bool usesNormals;
      uint8_t numFloats;
 -    GLint attribLocations[16];
 -    uint8_t attribSizes[16];
@@ -56,34 +64,32 @@ index af24c702..34d59221 100644
      uint8_t numAttribs;
      GLint frameCountLocation;
      GLint noiseScaleLocation;
-@@ -67,6 +67,9 @@ class GfxRenderingAPIOGL final : public GfxRenderingAPI {
+@@ -67,6 +68,7 @@ class GfxRenderingAPIOGL final : public GfxRenderingAPI {
      ShaderProgram* CreateAndLoadNewShader(uint64_t shaderId0, uint64_t shaderId1) override;
      ShaderProgram* LookupShader(uint64_t shaderId0, uint64_t shaderId1) override;
      void ShaderGetInfo(ShaderProgram* prg, uint8_t* numInputs, bool usedTextures[2]) override;
-+    bool SupportsNormalMaps() override {
-+        return true;
-+    }
++    bool ShaderUsesNormals(ShaderProgram* prg) override;
      void ClearShaderCache() override;
      uint32_t NewTexture() override;
      void SelectTexture(int tile, uint32_t textureId) override;
 diff --git a/include/fast/backends/gfx_rendering_api.h b/include/fast/backends/gfx_rendering_api.h
-index 3eb09961..3900f1d4 100644
+index 3eb09961..30194609 100644
 --- a/include/fast/backends/gfx_rendering_api.h
 +++ b/include/fast/backends/gfx_rendering_api.h
 @@ -39,6 +39,11 @@ class GfxRenderingAPI {
      virtual ShaderProgram* CreateAndLoadNewShader(uint64_t shaderId0, uint64_t shaderId1) = 0;
      virtual ShaderProgram* LookupShader(uint64_t shaderId0, uint64_t shaderId1) = 0;
      virtual void ShaderGetInfo(ShaderProgram* prg, uint8_t* numInputs, bool usedTextures[2]) = 0;
-+    // True when the backend's shaders accept the per-vertex normal and tangent-space light attributes
-+    // and sample a normal map from texture slot SHADER_NORMAL_TEXTURE.
-+    virtual bool SupportsNormalMaps() {
++    // True when this program takes the per-vertex normal and tangent-space light attributes
++    // (see CCFeaturesUseNormals) and samples a normal map from texture slot SHADER_NORMAL_TEXTURE.
++    virtual bool ShaderUsesNormals(ShaderProgram* prg) {
 +        return false;
 +    }
      virtual uint32_t NewTexture() = 0;
      virtual void SelectTexture(int tile, uint32_t textureId) = 0;
      virtual void UploadTexture(const uint8_t* rgba32Buf, uint32_t width, uint32_t height) = 0;
 diff --git a/include/fast/interpreter.h b/include/fast/interpreter.h
-index 4c6a705c..506dea50 100644
+index 4c6a705c..3a21aa1f 100644
 --- a/include/fast/interpreter.h
 +++ b/include/fast/interpreter.h
 @@ -97,10 +97,11 @@ struct ColorCombinerKey {
@@ -99,7 +105,31 @@ index 4c6a705c..506dea50 100644
  
  struct CCFeatures {
      int c[2][2][4];
-@@ -218,6 +219,10 @@ struct LoadedVertex {
+@@ -127,6 +128,23 @@ struct CCFeatures {
+ 
+ void gfx_cc_get_features(uint64_t shader_id0, uint64_t shader_id1, struct CCFeatures* cc_features);
+ 
++// Normal mapping adds five 3-float vertex attributes (normal, two tangent-space light
++// directions, two light colours) after the colour inputs. It is used by the default shader
++// for lit-capable draws only, and only while the shader stays within 16 vertex attributes,
++// the minimum every OpenGL and Direct3D 11 driver supports.
++inline bool CCFeaturesUseNormals(const CCFeatures& cc_features) {
++    if (cc_features.shader_id != -1 || cc_features.numInputs < 1) {
++        return false;
++    }
++    int attributes = 1 + cc_features.numInputs + (cc_features.opt_fog ? 1 : 0) + (cc_features.opt_grayscale ? 1 : 0);
++    for (int i = 0; i < 2; i++) {
++        if (cc_features.usedTextures[i]) {
++            attributes += 1 + (cc_features.clamp[i][0] ? 1 : 0) + (cc_features.clamp[i][1] ? 1 : 0);
++        }
++    }
++    return attributes + 5 <= 16;
++}
++
+ union Gfx;
+ 
+ namespace Fast {
+@@ -218,6 +236,10 @@ struct LoadedVertex {
      float x, y, z, w;
      float u, v;
      struct RGBA color;
@@ -110,7 +140,7 @@ index 4c6a705c..506dea50 100644
      uint8_t clip_rej;
  };
  
-@@ -436,6 +441,7 @@ class Interpreter {
+@@ -436,6 +458,7 @@ class Interpreter {
      void ImportTextureImg(int tile, bool importReplacement);
      void ImportTexture(int i, int tile, bool importReplacement);
      void ImportTextureMask(int i, int tile);
@@ -118,7 +148,7 @@ index 4c6a705c..506dea50 100644
      void CalculateNormalDir(const F3DLight_t*, float coeffs[3]);
      // Opt-in memoization of OTR texture-path resolution, keyed by display-list
      // pointer and dropped with the texture cache. Safe for ports whose display
-@@ -508,6 +514,7 @@ class Interpreter {
+@@ -508,6 +531,7 @@ class Interpreter {
  
      GfxTextureCache mTextureCache{};
      std::unordered_map<const void*, std::shared_ptr<Ship::IResource>> mResolvedResourceCache;
@@ -127,30 +157,108 @@ index 4c6a705c..506dea50 100644
      std::map<ColorCombinerKey, ColorCombiner> mColorCombinerPool; // color_combiner_pool;
      std::map<ColorCombinerKey, ColorCombiner>::iterator mPrevCombiner = mColorCombinerPool.end();
 diff --git a/src/fast/backends/gfx_direct3d11.cpp b/src/fast/backends/gfx_direct3d11.cpp
-index b986332d..f3ac75af 100644
+index b986332d..8f58e4bf 100644
 --- a/src/fast/backends/gfx_direct3d11.cpp
 +++ b/src/fast/backends/gfx_direct3d11.cpp
-@@ -522,6 +522,7 @@ struct ShaderProgram* GfxRenderingAPIDX11::CreateAndLoadNewShader(uint64_t shade
+@@ -260,7 +260,7 @@ void GfxRenderingAPIDX11::Init() {
+     ZeroMemory(&vertex_buffer_desc, sizeof(D3D11_BUFFER_DESC));
+ 
+     vertex_buffer_desc.Usage = D3D11_USAGE_DYNAMIC;
+-    vertex_buffer_desc.ByteWidth = 256 * 32 * 3 * sizeof(float); // Same as buf_vbo size in gfx_pc
++    vertex_buffer_desc.ByteWidth = 256 * 64 * 3 * sizeof(float); // Same as mBufVbo size in the interpreter
+     vertex_buffer_desc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+     vertex_buffer_desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+     vertex_buffer_desc.MiscFlags = 0;
+@@ -436,7 +436,7 @@ struct ShaderProgram* GfxRenderingAPIDX11::CreateAndLoadNewShader(uint64_t shade
+ 
+     // Input Layout
+ 
+-    D3D11_INPUT_ELEMENT_DESC ied[16];
++    D3D11_INPUT_ELEMENT_DESC ied[24];
+     uint8_t ied_index = 0;
+     ied[ied_index++] = {
+         "POSITION", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, D3D11_APPEND_ALIGNED_ELEMENT, D3D11_INPUT_PER_VERTEX_DATA, 0
+@@ -484,6 +484,18 @@ struct ShaderProgram* GfxRenderingAPIDX11::CreateAndLoadNewShader(uint64_t shade
+         DXGI_FORMAT format = cc_features.opt_alpha ? DXGI_FORMAT_R32G32B32A32_FLOAT : DXGI_FORMAT_R32G32B32_FLOAT;
+         ied[ied_index++] = { "INPUT", i, format, 0, D3D11_APPEND_ALIGNED_ELEMENT, D3D11_INPUT_PER_VERTEX_DATA, 0 };
+     }
++    const bool uses_normals = CCFeaturesUseNormals(cc_features);
++    if (uses_normals) {
++        // Same order as the interpreter writes them: normal, light directions 0/1, light colours 0/1.
++        const struct {
++            const char* name;
++            UINT index;
++        } normal_elements[] = { { "NORMAL", 0 }, { "LIGHTDIR", 0 }, { "LIGHTDIR", 1 }, { "LIGHTCOL", 0 }, { "LIGHTCOL", 1 } };
++        for (const auto& element : normal_elements) {
++            ied[ied_index++] = { element.name, element.index, DXGI_FORMAT_R32G32B32_FLOAT, 0,
++                                 D3D11_APPEND_ALIGNED_ELEMENT, D3D11_INPUT_PER_VERTEX_DATA, 0 };
++        }
++    }
+ 
+     ThrowIfFailed(mDevice->CreateInputLayout(ied, ied_index, vs->GetBufferPointer(), vs->GetBufferSize(),
+                                              prg->input_layout.GetAddressOf()));
+@@ -522,6 +534,8 @@ struct ShaderProgram* GfxRenderingAPIDX11::CreateAndLoadNewShader(uint64_t shade
      prg->usedTextures[3] = cc_features.used_masks[1];
      prg->usedTextures[4] = cc_features.used_blend[0];
      prg->usedTextures[5] = cc_features.used_blend[1];
-+    prg->usedTextures[SHADER_NORMAL_TEXTURE] = false;
++    prg->usesNormals = uses_normals;
++    prg->usedTextures[SHADER_NORMAL_TEXTURE] = uses_normals && cc_features.usedTextures[0];
  
      return (struct ShaderProgram*)(mShaderProgram = prg);
  }
+@@ -531,6 +545,10 @@ struct ShaderProgram* GfxRenderingAPIDX11::LookupShader(uint64_t shader_id0, uin
+     return it == mShaderProgramPool.end() ? nullptr : (struct ShaderProgram*)&it->second;
+ }
+ 
++bool GfxRenderingAPIDX11::ShaderUsesNormals(struct ShaderProgram* prg) {
++    return ((struct ShaderProgramD3D11*)prg)->usesNormals;
++}
++
+ void GfxRenderingAPIDX11::ShaderGetInfo(struct ShaderProgram* prg, uint8_t* numInputs, bool usedTextures[2]) {
+     struct ShaderProgramD3D11* p = (struct ShaderProgramD3D11*)prg;
+ 
+@@ -1419,6 +1437,7 @@ std::string gfx_direct3d_common_build_shader(size_t& numFloats, const CCFeatures
+         { "o_alpha_threshold", cc_features.opt_alpha_threshold },
+         { "o_invisible", cc_features.opt_invisible },
+         { "o_grayscale", cc_features.opt_grayscale },
++        { "o_normals", CCFeaturesUseNormals(cc_features) },
+         { "o_prim_depth", cc_features.opt_prim_depth },
+         { "o_textures", M_ARRAY(cc_features.usedTextures, bool, 2) },
+         { "o_masks", M_ARRAY(cc_features.used_masks, bool, 2) },
 diff --git a/src/fast/backends/gfx_metal.cpp b/src/fast/backends/gfx_metal.cpp
-index 00eaedbc..ec15b942 100644
+index 00eaedbc..a62d9901 100644
 --- a/src/fast/backends/gfx_metal.cpp
 +++ b/src/fast/backends/gfx_metal.cpp
-@@ -268,6 +268,7 @@ struct ShaderProgram* GfxRenderingAPIMetal::CreateAndLoadNewShader(uint64_t shad
+@@ -84,7 +84,7 @@ bool GfxRenderingAPIMetal::MetalInit(SDL_Renderer* renderer) {
+     mReadbackQueue = mDevice->newCommandQueue();
+ 
+     for (size_t i = 0; i < kMaxVertexBufferPoolSize; i++) {
+-        MTL::Buffer* new_buffer = mDevice->newBuffer(256 * 32 * 3 * sizeof(float) * 50, MTL::ResourceStorageModeShared);
++        MTL::Buffer* new_buffer = mDevice->newBuffer(256 * 64 * 3 * sizeof(float) * 50, MTL::ResourceStorageModeShared);
+         mVertexBufferPool[i] = new_buffer;
+     }
+ 
+@@ -268,6 +268,8 @@ struct ShaderProgram* GfxRenderingAPIMetal::CreateAndLoadNewShader(uint64_t shad
      prg->usedTextures[3] = cc_features.used_masks[1];
      prg->usedTextures[4] = cc_features.used_blend[0];
      prg->usedTextures[5] = cc_features.used_blend[1];
-+    prg->usedTextures[SHADER_NORMAL_TEXTURE] = false;
++    prg->usesNormals = CCFeaturesUseNormals(cc_features);
++    prg->usedTextures[SHADER_NORMAL_TEXTURE] = prg->usesNormals && cc_features.usedTextures[0];
      prg->numInputs = cc_features.numInputs;
      prg->numFloats = numFloats;
  
-@@ -525,7 +526,7 @@ void GfxRenderingAPIMetal::DrawTriangles(float buf_vbo[], size_t buf_vbo_len, si
+@@ -319,6 +321,10 @@ struct ShaderProgram* GfxRenderingAPIMetal::LookupShader(uint64_t shader_id0, ui
+     return it == mShaderProgramPool.end() ? nullptr : (struct ShaderProgram*)&it->second;
+ }
+ 
++bool GfxRenderingAPIMetal::ShaderUsesNormals(struct ShaderProgram* prg) {
++    return ((struct ShaderProgramMetal*)prg)->usesNormals;
++}
++
+ void GfxRenderingAPIMetal::ShaderGetInfo(struct ShaderProgram* prg, uint8_t* numInputs, bool usedTextures[2]) {
+     struct ShaderProgramMetal* p = (struct ShaderProgramMetal*)prg;
+ 
+@@ -525,7 +531,7 @@ void GfxRenderingAPIMetal::DrawTriangles(float buf_vbo[], size_t buf_vbo_len, si
              }
          }
  
@@ -159,15 +267,27 @@ index 00eaedbc..ec15b942 100644
              mDrawUniforms.textureFiltering[i] = mTextures[mCurrentTextureIds[i]].filtering;
              mDrawUniforms.textureFiltering[i] = mTextures[mCurrentTextureIds[i]].filtering;
              textures_changed = true;
+diff --git a/src/fast/backends/gfx_metal_shader.cpp b/src/fast/backends/gfx_metal_shader.cpp
+index bbcaafda..9cbf7d0c 100644
+--- a/src/fast/backends/gfx_metal_shader.cpp
++++ b/src/fast/backends/gfx_metal_shader.cpp
+@@ -234,6 +234,7 @@ MTL::VertexDescriptor* gfx_metal_build_shader(std::string& result, size_t& numFl
+         { "o_alpha_threshold", cc_features.opt_alpha_threshold },
+         { "o_invisible", cc_features.opt_invisible },
+         { "o_grayscale", cc_features.opt_grayscale },
++        { "o_normals", CCFeaturesUseNormals(cc_features) },
+         { "o_prim_depth", cc_features.opt_prim_depth },
+         { "o_textures", M_ARRAY(cc_features.usedTextures, bool, 2) },
+         { "o_masks", M_ARRAY(cc_features.used_masks, bool, 2) },
 diff --git a/src/fast/backends/gfx_opengl.cpp b/src/fast/backends/gfx_opengl.cpp
-index ad9b1dde..a2d2752d 100644
+index ad9b1dde..3022806f 100644
 --- a/src/fast/backends/gfx_opengl.cpp
 +++ b/src/fast/backends/gfx_opengl.cpp
 @@ -249,6 +249,7 @@ std::string GfxRenderingAPIOGL::BuildFsShader(const CCFeatures& cc_features) {
          { "o_alpha_threshold", cc_features.opt_alpha_threshold },
          { "o_invisible", cc_features.opt_invisible },
          { "o_grayscale", cc_features.opt_grayscale },
-+        { "o_normals", cc_features.shader_id == -1 && cc_features.numInputs >= 1 },
++        { "o_normals", CCFeaturesUseNormals(cc_features) },
          { "o_prim_depth", cc_features.opt_prim_depth },
          { "o_textures", M_ARRAY(cc_features.usedTextures, bool, 2) },
          { "o_masks", M_ARRAY(cc_features.used_masks, bool, 2) },
@@ -175,7 +295,7 @@ index ad9b1dde..a2d2752d 100644
                                       { "o_clamp", M_ARRAY(cc_features.clamp, bool, 2, 2) },
                                       { "o_fog", cc_features.opt_fog },
                                       { "o_grayscale", cc_features.opt_grayscale },
-+                                     { "o_normals", cc_features.shader_id == -1 && cc_features.numInputs >= 1 },
++                                     { "o_normals", CCFeaturesUseNormals(cc_features) },
                                       { "o_alpha", cc_features.opt_alpha },
                                       { "o_inputs", cc_features.numInputs },
                                       { "update_floats", (InvokeFunc)UpdateFloats },
@@ -183,7 +303,7 @@ index ad9b1dde..a2d2752d 100644
          ++cnt;
      }
  
-+    if (cc_features.shader_id == -1 && cc_features.numInputs >= 1) {
++    if (CCFeaturesUseNormals(cc_features)) {
 +        prg->attribLocations[cnt] = glGetAttribLocation(shader_program, "aNormal");
 +        prg->attribSizes[cnt] = 3;
 +        ++cnt;
@@ -201,8 +321,8 @@ index ad9b1dde..a2d2752d 100644
      prg->usedTextures[3] = cc_features.used_masks[1];
      prg->usedTextures[4] = cc_features.used_blend[0];
      prg->usedTextures[5] = cc_features.used_blend[1];
-+    prg->usedTextures[SHADER_NORMAL_TEXTURE] =
-+        cc_features.shader_id == -1 && cc_features.numInputs >= 1 && cc_features.usedTextures[0];
++    prg->usesNormals = CCFeaturesUseNormals(cc_features);
++    prg->usedTextures[SHADER_NORMAL_TEXTURE] = prg->usesNormals && cc_features.usedTextures[0];
      prg->numFloats = numFloats;
      prg->numAttribs = cnt;
  
@@ -221,8 +341,19 @@ index ad9b1dde..a2d2752d 100644
  
      return prg;
  }
+@@ -544,6 +567,10 @@ struct ShaderProgram* GfxRenderingAPIOGL::LookupShader(uint64_t shader_id0, uint
+     return it == mShaderProgramPool.end() ? nullptr : &it->second;
+ }
+ 
++bool GfxRenderingAPIOGL::ShaderUsesNormals(ShaderProgram* prg) {
++    return prg->usesNormals;
++}
++
+ void GfxRenderingAPIOGL::ShaderGetInfo(struct ShaderProgram* prg, uint8_t* numInputs, bool usedTextures[2]) {
+     *numInputs = prg->numInputs;
+     usedTextures[0] = prg->usedTextures[0];
 diff --git a/src/fast/interpreter.cpp b/src/fast/interpreter.cpp
-index 3100bc91..6588d4bb 100644
+index 3100bc91..df1ebb81 100644
 --- a/src/fast/interpreter.cpp
 +++ b/src/fast/interpreter.cpp
 @@ -116,7 +116,7 @@ constexpr size_t MAX_TRI_BUFFER = 256;
@@ -422,7 +553,7 @@ index 3100bc91..6588d4bb 100644
      bool usedTextures[2];
  
      mRapi->ShaderGetInfo(prg, &numInputs, usedTextures);
-+    const bool write_normals = mRapi->SupportsNormalMaps() && mShaderStack.empty() && numInputs >= 1;
++    const bool write_normals = mShaderStack.empty() && numInputs >= 1 && mRapi->ShaderUsesNormals(prg);
 +    if (write_normals && usedTextures[0]) {
 +        const uint32_t normalTile = effective_tile[0];
 +        ImportTextureNormal(normalTile, mRdp->texture_tile[normalTile].cms,
@@ -455,6 +586,176 @@ index 3100bc91..6588d4bb 100644
          // struct RGBA *color = &v_arr[i]->color;
          // mBufVbo[mBufVboLen++] = color->r / 255.0f;
          // mBufVbo[mBufVboLen++] = color->g / 255.0f;
+diff --git a/src/fast/shaders/directx/default.shader.hlsl b/src/fast/shaders/directx/default.shader.hlsl
+index 3025a112..aeb1f9c0 100644
+--- a/src/fast/shaders/directx/default.shader.hlsl
++++ b/src/fast/shaders/directx/default.shader.hlsl
+@@ -46,6 +46,18 @@ float4 grayscale : GRAYSCALE;
+         @{update_floats(3)}
+     @end
+ @end
++@if(o_normals)
++    // The vertex normal is only read by the vertex stage; it still takes 3 floats of the vertex.
++    @{update_floats(3)}
++    float3 lightA : LIGHTDIR0;
++    @{update_floats(3)}
++    float3 lightB : LIGHTDIR1;
++    @{update_floats(3)}
++    float3 colA : LIGHTCOL0;
++    @{update_floats(3)}
++    float3 colB : LIGHTCOL1;
++    @{update_floats(3)}
++@end
+ };
+ 
+ @if(o_textures[0]) 
+@@ -63,6 +75,15 @@ float4 grayscale : GRAYSCALE;
+ @if(o_blend[0]) Texture2D g_textureBlend0 : register(t4);
+ @if(o_blend[1]) Texture2D g_textureBlend1 : register(t5);
+ 
++@if(o_normals)
++    @if(o_textures[0])
++        // Tangent-space normal map paired with texture 0 (a flat 1x1 map when it has none).
++        Texture2D g_textureNormal0 : register(t6);
++        SamplerState g_samplerNormal0 : register(s6);
++        static const float kNormalStrength = 1.0;
++    @end
++@end
++
+ cbuffer PerFrameCB : register(b0) {
+     uint noise_frame;
+     float noise_scale;
+@@ -134,6 +155,13 @@ PSInput VSMain(
+         , float3 input@{i + 1} : INPUT@{i}
+     @end
+ @end
++@if(o_normals)
++    , float3 normal : NORMAL
++    , float3 lightA : LIGHTDIR0
++    , float3 lightB : LIGHTDIR1
++    , float3 colA : LIGHTCOL0
++    , float3 colB : LIGHTCOL1
++@end
+ ) {
+     PSInput result;
+     result.position = position;
+@@ -168,6 +196,13 @@ PSInput VSMain(
+         @end
+     @end
+ 
++    @if(o_normals)
++        result.lightA = lightA;
++        result.lightB = lightB;
++        result.colA = colA;
++        result.colB = colB;
++    @end
++
+     return result;
+ }
+ 
+@@ -305,6 +340,20 @@ PSOutput PSMain(PSInput input, float4 screenSpace : SV_Position) {
+     texel = WRAP(texel, -0.51, 1.51);
+     texel = clamp(texel, 0.0, 1.0);
+     // TODO discard if alpha is 0?
++
++    @if(o_normals)
++        @if(o_textures[0])
++            // Re-light the texel with the normal map: add the difference between the bumped and
++            // the flat diffuse term of both directional lights to the vertex shade (input 1).
++            float3 bumpN = g_textureNormal0.Sample(g_samplerNormal0, tc0).rgb * 2.0 - 1.0;
++            bumpN.xy *= kNormalStrength;
++            bumpN = normalize(bumpN);
++            float3 dShade = input.colA * (max(dot(bumpN, input.lightA), 0.0) - max(input.lightA.z, 0.0))
++                          + input.colB * (max(dot(bumpN, input.lightB), 0.0) - max(input.lightB.z, 0.0));
++            float3 litShade = saturate(input.input1.rgb + dShade);
++            texel.rgb = saturate(texel.rgb * clamp(litShade / max(input.input1.rgb, float3(0.02, 0.02, 0.02)), 0.5, 2.0));
++        @end
++    @end
+     @if(o_fog)
+         @if(o_alpha)
+             texel = float4(lerp(texel.rgb, input.fog.rgb, input.fog.a), texel.a);
+diff --git a/src/fast/shaders/metal/default.shader.metal b/src/fast/shaders/metal/default.shader.metal
+index bf876398..0c559671 100644
+--- a/src/fast/shaders/metal/default.shader.metal
++++ b/src/fast/shaders/metal/default.shader.metal
+@@ -59,6 +59,18 @@ struct Vertex {
+             @{update_floats(3)}
+         @end
+     @end
++    @if(o_normals)
++        float3 normal [[attribute(@{get_vertex_index()})]];
++        @{update_floats(3)}
++        float3 lightA [[attribute(@{get_vertex_index()})]];
++        @{update_floats(3)}
++        float3 lightB [[attribute(@{get_vertex_index()})]];
++        @{update_floats(3)}
++        float3 colA [[attribute(@{get_vertex_index()})]];
++        @{update_floats(3)}
++        float3 colB [[attribute(@{get_vertex_index()})]];
++        @{update_floats(3)}
++    @end
+ };
+ 
+ struct ProjectedVertex {
+@@ -89,6 +101,12 @@ struct ProjectedVertex {
+             float3 input@{i + 1};
+         @end
+     @end
++    @if(o_normals)
++        float3 lightA;
++        float3 lightB;
++        float3 colA;
++        float3 colB;
++    @end
+     float4 position [[position]];
+ };
+ 
+@@ -117,6 +135,12 @@ vertex ProjectedVertex vertexShader(Vertex in [[stage_in]]) {
+     @for(i in 0..o_inputs)
+          out.input@{i + 1} = in.input@{i + 1};
+     @end
++    @if(o_normals)
++        out.lightA = in.lightA;
++        out.lightB = in.lightB;
++        out.colA = in.colA;
++        out.colB = in.colB;
++    @end
+     out.position = in.position;
+     return out;
+ }
+@@ -182,6 +206,12 @@ fragment FragOut fragmentShader(
+ @if(o_blend[1])
+     , texture2d<float> uTexBlend1 [[texture(5)]]
+ @end
++@if(o_normals)
++    @if(o_textures[0])
++        // Tangent-space normal map paired with texture 0 (a flat 1x1 map when it has none).
++        , texture2d<float> uTexNormal0 [[texture(6)]], sampler uTexNormal0Smplr [[sampler(6)]]
++    @end
++@end
+ ) {
+     @for(i in 0..2)
+         @if(o_textures[i])
+@@ -267,6 +297,19 @@ fragment FragOut fragmentShader(
+     texel = clamp(texel, 0.0, 1.0);
+     // TODO discard if alpha is 0?
+ 
++    @if(o_normals)
++        @if(o_textures[0])
++            // Re-light the texel with the normal map: add the difference between the bumped and
++            // the flat diffuse term of both directional lights to the vertex shade (input 1).
++            float3 bumpN = uTexNormal0.sample(uTexNormal0Smplr, vTexCoordAdj0).xyz * 2.0 - 1.0;
++            bumpN = normalize(bumpN);
++            float3 dShade = in.colA * (max(dot(bumpN, in.lightA), 0.0) - max(in.lightA.z, 0.0))
++                          + in.colB * (max(dot(bumpN, in.lightB), 0.0) - max(in.lightB.z, 0.0));
++            float3 litShade = clamp(in.input1.xyz + dShade, 0.0, 1.0);
++            texel.xyz = clamp(texel.xyz * clamp(litShade / max(in.input1.xyz, float3(0.02)), 0.5, 2.0), 0.0, 1.0);
++        @end
++    @end
++
+     @if(o_fog)
+         @if(o_alpha)
+             texel = float4(mix(texel.xyz, in.fog.xyz, in.fog.w), texel.w);
 diff --git a/src/fast/shaders/opengl/default.shader.glsl b/src/fast/shaders/opengl/default.shader.glsl
 index 1fe86aa8..11ced234 100644
 --- a/src/fast/shaders/opengl/default.shader.glsl
@@ -570,6 +871,3 @@ index 1fe86aa8..11ced234 100644
          @if(o_alpha)
              @if(o_alpha_threshold)
                  if (texel.a < 8.0 / 256.0) discard;
--- 
-2.43.0
-

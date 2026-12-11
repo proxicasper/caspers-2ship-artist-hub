@@ -218,7 +218,7 @@ byte-for-byte, and gives untyped faces the type of the nearest original face of 
 | Character edit in the game | A scaled-head Human Link loads as a custom model; head stays attached; face textures intact. |
 | Texture painting in Blender | Human Link: 48 PNGs (all expressions); unedited export writes nothing; edited and 4x upscaled RGBA16 and CI8 textures export as scaled raw RGBA32. |
 | Texture painting in the game | 4x replacements of palette (CI8) and RGBA16 textures on Human Link render at full resolution. |
-| Normal maps in the game | Exaggerated `_nrm` maps on 15 Human Link textures render as lit bumps with the patched OpenGL engine. |
+| Normal maps in the game | Exaggerated `_nrm` maps on 15 Human Link textures render as lit bumps with the patched OpenGL engine. DirectX 11 and Metal: C++ compiles on CI; shaders not yet run (they compile at runtime). |
 | New materials in the game | A new checker image on Human Link's tunic renders untinted; parts drawn afterwards are unaffected. |
 | New materials on scenes | Blender: new images on 94 lit faces of `Z2_CLOCKTOWER` and 1,080 pre-lit faces of `Z2_YOUSEI_IZUMI` export and re-parse with no missing faces and no parser problems. Verified in the game: both render with the correct shading and the surrounding geometry is unaffected. |
 | Animation preview | Link idle/run/sword animations pose correctly (renders); NPC normal animations load (Armos, chest-shop owner). 210 of 214 skeletons parse; 504 sampled NPC animations decode. |
@@ -230,8 +230,10 @@ byte-for-byte, and gives untyped faces the type of the nearest original face of 
 
 1. **Brand-new materials on single rooms and static objects** (characters and full scenes are done; rooms and objects
    cannot be exported at all yet), and normal maps for new materials.
-2. **Normal maps on DirectX 11, Metal and other renderers.** The interpreter already gates the extra vertex data on
-   `GfxRenderingAPI::SupportsNormalMaps()`; each backend needs the attributes, slot-6 texture and shader work.
+2. **Normal maps on DirectX 11 and Metal need testing on Windows and macOS.** Each shader program decides whether
+   it takes the extra vertex data (`CCFeaturesUseNormals`: default shader, at least one colour input, and at most 16
+   vertex attributes in total); the interpreter asks `GfxRenderingAPI::ShaderUsesNormals(prg)`. There is no Vulkan
+   renderer in 2S2H.
 3. **Animation editing and export**: write edited Blender actions back as animation resources.
 4. Skin/curve-limb skeletons, Master Quest scenes, collision water boxes and camera data.
 5. `tests/legacy/` harnesses still expect the sandbox paths they were written in (`/tmp/wb`, `/mnt/user-data/outputs`)

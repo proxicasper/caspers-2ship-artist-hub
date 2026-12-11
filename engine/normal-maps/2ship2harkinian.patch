@@ -1,23 +1,173 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: proxicasper <proxicasper@users.noreply.github.com>
-Date: Thu, 10 Dec 2026 21:17:09 -0500
-Subject: [PATCH] Support tangent-space normal maps (OpenGL)
-
-Update libultraship and the custom OpenGL shader so lit surfaces can use
-an optional <texture path>_nrm normal map for per-pixel lighting.
-Surfaces without one look unchanged.
----
- libultraship                                  |  2 +-
- .../custom/shaders/opengl/default.shader.glsl | 74 +++++++++++++++++++
- 2 files changed, 75 insertions(+), 1 deletion(-)
-
-diff --git a/libultraship b/libultraship
-index 7f9b86a59..3475c21cd 160000
---- a/libultraship
-+++ b/libultraship
-@@ -1 +1 @@
--Subproject commit 7f9b86a593c526fc42261d7fe197100cecf57178
-+Subproject commit 3475c21cd35badcec907b9d1a0f32132684c86df
+diff --git a/mm/assets/custom/shaders/directx/default.shader.hlsl b/mm/assets/custom/shaders/directx/default.shader.hlsl
+index 3025a1121..aeb1f9c00 100644
+--- a/mm/assets/custom/shaders/directx/default.shader.hlsl
++++ b/mm/assets/custom/shaders/directx/default.shader.hlsl
+@@ -46,6 +46,18 @@ float4 grayscale : GRAYSCALE;
+         @{update_floats(3)}
+     @end
+ @end
++@if(o_normals)
++    // The vertex normal is only read by the vertex stage; it still takes 3 floats of the vertex.
++    @{update_floats(3)}
++    float3 lightA : LIGHTDIR0;
++    @{update_floats(3)}
++    float3 lightB : LIGHTDIR1;
++    @{update_floats(3)}
++    float3 colA : LIGHTCOL0;
++    @{update_floats(3)}
++    float3 colB : LIGHTCOL1;
++    @{update_floats(3)}
++@end
+ };
+ 
+ @if(o_textures[0]) 
+@@ -63,6 +75,15 @@ float4 grayscale : GRAYSCALE;
+ @if(o_blend[0]) Texture2D g_textureBlend0 : register(t4);
+ @if(o_blend[1]) Texture2D g_textureBlend1 : register(t5);
+ 
++@if(o_normals)
++    @if(o_textures[0])
++        // Tangent-space normal map paired with texture 0 (a flat 1x1 map when it has none).
++        Texture2D g_textureNormal0 : register(t6);
++        SamplerState g_samplerNormal0 : register(s6);
++        static const float kNormalStrength = 1.0;
++    @end
++@end
++
+ cbuffer PerFrameCB : register(b0) {
+     uint noise_frame;
+     float noise_scale;
+@@ -134,6 +155,13 @@ PSInput VSMain(
+         , float3 input@{i + 1} : INPUT@{i}
+     @end
+ @end
++@if(o_normals)
++    , float3 normal : NORMAL
++    , float3 lightA : LIGHTDIR0
++    , float3 lightB : LIGHTDIR1
++    , float3 colA : LIGHTCOL0
++    , float3 colB : LIGHTCOL1
++@end
+ ) {
+     PSInput result;
+     result.position = position;
+@@ -168,6 +196,13 @@ PSInput VSMain(
+         @end
+     @end
+ 
++    @if(o_normals)
++        result.lightA = lightA;
++        result.lightB = lightB;
++        result.colA = colA;
++        result.colB = colB;
++    @end
++
+     return result;
+ }
+ 
+@@ -305,6 +340,20 @@ PSOutput PSMain(PSInput input, float4 screenSpace : SV_Position) {
+     texel = WRAP(texel, -0.51, 1.51);
+     texel = clamp(texel, 0.0, 1.0);
+     // TODO discard if alpha is 0?
++
++    @if(o_normals)
++        @if(o_textures[0])
++            // Re-light the texel with the normal map: add the difference between the bumped and
++            // the flat diffuse term of both directional lights to the vertex shade (input 1).
++            float3 bumpN = g_textureNormal0.Sample(g_samplerNormal0, tc0).rgb * 2.0 - 1.0;
++            bumpN.xy *= kNormalStrength;
++            bumpN = normalize(bumpN);
++            float3 dShade = input.colA * (max(dot(bumpN, input.lightA), 0.0) - max(input.lightA.z, 0.0))
++                          + input.colB * (max(dot(bumpN, input.lightB), 0.0) - max(input.lightB.z, 0.0));
++            float3 litShade = saturate(input.input1.rgb + dShade);
++            texel.rgb = saturate(texel.rgb * clamp(litShade / max(input.input1.rgb, float3(0.02, 0.02, 0.02)), 0.5, 2.0));
++        @end
++    @end
+     @if(o_fog)
+         @if(o_alpha)
+             texel = float4(lerp(texel.rgb, input.fog.rgb, input.fog.a), texel.a);
+diff --git a/mm/assets/custom/shaders/metal/default.shader.metal b/mm/assets/custom/shaders/metal/default.shader.metal
+index bf876398e..0c559671a 100644
+--- a/mm/assets/custom/shaders/metal/default.shader.metal
++++ b/mm/assets/custom/shaders/metal/default.shader.metal
+@@ -59,6 +59,18 @@ struct Vertex {
+             @{update_floats(3)}
+         @end
+     @end
++    @if(o_normals)
++        float3 normal [[attribute(@{get_vertex_index()})]];
++        @{update_floats(3)}
++        float3 lightA [[attribute(@{get_vertex_index()})]];
++        @{update_floats(3)}
++        float3 lightB [[attribute(@{get_vertex_index()})]];
++        @{update_floats(3)}
++        float3 colA [[attribute(@{get_vertex_index()})]];
++        @{update_floats(3)}
++        float3 colB [[attribute(@{get_vertex_index()})]];
++        @{update_floats(3)}
++    @end
+ };
+ 
+ struct ProjectedVertex {
+@@ -89,6 +101,12 @@ struct ProjectedVertex {
+             float3 input@{i + 1};
+         @end
+     @end
++    @if(o_normals)
++        float3 lightA;
++        float3 lightB;
++        float3 colA;
++        float3 colB;
++    @end
+     float4 position [[position]];
+ };
+ 
+@@ -117,6 +135,12 @@ vertex ProjectedVertex vertexShader(Vertex in [[stage_in]]) {
+     @for(i in 0..o_inputs)
+          out.input@{i + 1} = in.input@{i + 1};
+     @end
++    @if(o_normals)
++        out.lightA = in.lightA;
++        out.lightB = in.lightB;
++        out.colA = in.colA;
++        out.colB = in.colB;
++    @end
+     out.position = in.position;
+     return out;
+ }
+@@ -182,6 +206,12 @@ fragment FragOut fragmentShader(
+ @if(o_blend[1])
+     , texture2d<float> uTexBlend1 [[texture(5)]]
+ @end
++@if(o_normals)
++    @if(o_textures[0])
++        // Tangent-space normal map paired with texture 0 (a flat 1x1 map when it has none).
++        , texture2d<float> uTexNormal0 [[texture(6)]], sampler uTexNormal0Smplr [[sampler(6)]]
++    @end
++@end
+ ) {
+     @for(i in 0..2)
+         @if(o_textures[i])
+@@ -267,6 +297,19 @@ fragment FragOut fragmentShader(
+     texel = clamp(texel, 0.0, 1.0);
+     // TODO discard if alpha is 0?
+ 
++    @if(o_normals)
++        @if(o_textures[0])
++            // Re-light the texel with the normal map: add the difference between the bumped and
++            // the flat diffuse term of both directional lights to the vertex shade (input 1).
++            float3 bumpN = uTexNormal0.sample(uTexNormal0Smplr, vTexCoordAdj0).xyz * 2.0 - 1.0;
++            bumpN = normalize(bumpN);
++            float3 dShade = in.colA * (max(dot(bumpN, in.lightA), 0.0) - max(in.lightA.z, 0.0))
++                          + in.colB * (max(dot(bumpN, in.lightB), 0.0) - max(in.lightB.z, 0.0));
++            float3 litShade = clamp(in.input1.xyz + dShade, 0.0, 1.0);
++            texel.xyz = clamp(texel.xyz * clamp(litShade / max(in.input1.xyz, float3(0.02)), 0.5, 2.0), 0.0, 1.0);
++        @end
++    @end
++
+     @if(o_fog)
+         @if(o_alpha)
+             texel = float4(mix(texel.xyz, in.fog.xyz, in.fog.w), texel.w);
 diff --git a/mm/assets/custom/shaders/opengl/default.shader.glsl b/mm/assets/custom/shaders/opengl/default.shader.glsl
 index 530926095..ac9b92ea5 100644
 --- a/mm/assets/custom/shaders/opengl/default.shader.glsl
@@ -133,6 +283,3 @@ index 530926095..ac9b92ea5 100644
          @if(o_alpha)
              @if(o_alpha_threshold)
                  if (texel.a < 8.0 / 256.0) discard;
--- 
-2.43.0
-

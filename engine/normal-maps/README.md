@@ -1,8 +1,9 @@
 # Normal-map engine patch
 
-Stock 2 Ship 2 Harkinian ignores normal maps. These two patches add normal-map support to its **OpenGL** renderer.
-Nothing else changes: a texture without a normal map looks exactly as it does in stock 2S2H, and the DirectX 11 and
-Metal renderers behave like stock.
+Stock 2 Ship 2 Harkinian ignores normal maps. These two patches add normal-map support to its OpenGL, DirectX 11 and
+Metal renderers (2S2H has no Vulkan renderer). Nothing else changes: a texture without a normal map looks exactly as it
+does in stock 2S2H. OpenGL is tested in the game; DirectX 11 and Metal compile but still need testing on Windows and
+macOS.
 
 Most people don't need these files: complete ready-made builds for Windows, macOS and Linux are on this project's
 **Releases** page. If you build it yourself, always use the program and the `2ship.o2r` from the same build; mixing
@@ -14,10 +15,11 @@ them with another 2S2H version breaks rendering.
   texture resource named `<diffuse texture path>_nrm` (RGBA32). If it finds one, it binds it to texture slot 6 and
   passes each vertex's normal and the scene's two directional lights, in tangent space, to the shader. If it finds
   none, it binds a flat 1×1 normal map, which leaves the lighting unchanged.
-- **`2ship2harkinian.patch`**: the same normal-map lighting in 2S2H's own copy of the OpenGL shader.
+- **`2ship2harkinian.patch`**: the same normal-map lighting in 2S2H's own copies of the OpenGL, HLSL and Metal shaders.
 
-Renderers opt in with `GfxRenderingAPI::SupportsNormalMaps()`. Only OpenGL returns `true` for now; DirectX 11 and
-Metal support are planned (see [ROADMAP.md](../../ROADMAP.md)).
+Each shader program decides on its own whether it takes the extra vertex data (`CCFeaturesUseNormals`): only the
+default shader, only draws with at least one colour input, and only while the program stays within 16 vertex
+attributes, the minimum every OpenGL and Direct3D 11 driver supports. A draw over that limit renders as stock.
 
 ## Building it yourself
 

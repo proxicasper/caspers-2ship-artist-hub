@@ -13,7 +13,8 @@ but the order can change. Ideas and help are welcome; see [CONTRIBUTING.md](CONT
   game.
 - Eye and mouth expression preview.
 - Texture painting: export textures as PNGs, paint them in any app (any size), reload, export. Verified in the game.
-- Normal maps for any lit mesh (needs the normal-map engine patch, OpenGL renderer). Verified in the game.
+- Normal maps for any lit mesh (needs the normal-map engine build). Verified in the game with OpenGL; DirectX 11
+  (Windows) and Metal (macOS) are implemented and waiting for testers.
 - Brand-new materials with your own images on characters and scenes. Verified in the game.
 - Animation preview: play the game's animations on an imported character in Blender.
 - Scene visual and collision export.
@@ -22,12 +23,10 @@ but the order can change. Ideas and help are welcome; see [CONTRIBUTING.md](CONT
 ## Next
 
 1. **Brand-new materials on single rooms and static objects.** (Characters and full scenes already work.)
-2. **Normal maps on every renderer**: DirectX 11 (Windows), Metal (macOS), Vulkan, and any other renderer 2S2H
-   supports, not only OpenGL.
-3. **Animation editing and export.** Edit the game's animations, or make new ones, in Blender and write them back into a
+2. **Animation editing and export.** Edit the game's animations, or make new ones, in Blender and write them back into a
    mod so the game plays the edited versions.
-4. **Normal maps on brand-new materials.**
-5. **Testing on Windows, macOS and Blender 4.2**, and confirming the scene export path in the game.
+3. **Normal maps on brand-new materials.**
+4. **Testing on Windows, macOS and Blender 4.2**, including normal maps on DirectX 11 and Metal, and confirming the scene export path in the game.
 
 ## Later
 
