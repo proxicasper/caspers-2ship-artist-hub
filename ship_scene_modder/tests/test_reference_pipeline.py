@@ -956,8 +956,11 @@ class ReferencePipelineTests(unittest.TestCase):
             [object_prefix + "otherSkel", object_prefix + "skeleton"],
         )
         self.assertTrue(all("/ " in record["label"] for record in characters))
-        static_object = next(record for record in records if record["kind"] == "object")
-        self.assertEqual(static_object["display_lists"], [object_prefix + "childDL"])
+        # A rigged object is offered as a character only, never as a static object;
+        # its meshes can still be imported one by one.
+        self.assertFalse(any(record["kind"] == "object" for record in records))
+        meshes = [record for record in records if record["kind"] == "mesh"]
+        self.assertEqual([record["display_lists"] for record in meshes], [[object_prefix + "childDL"]])
 
     def test_character_parts_attach_to_bones_by_name_and_matrix(self):
         limb_paths = [

@@ -91,16 +91,19 @@ def scan_archive_assets(archive_path: str | Path) -> List[Dict[str, object]]:
                 continue
             roots = _root_display_lists(archive, display_lists)
             kind = "scene" if scope == "scenes/nonmq" else "object"
-            records.append({
-                "kind": kind,
-                "scope": scope,
-                "group": group,
-                "display_lists": roots,
-                "target_label": "",
-                "label": f"{kind.title()} | {group}",
-            })
-
             skeletons = sorted(entry["skeletons"])
+            # A rigged object is listed as a Character only: importing it as a static
+            # object would pile every limb at the origin. Its single meshes stay under Mesh.
+            if kind == "scene" or not any(supported for _, supported in skeletons):
+                records.append({
+                    "kind": kind,
+                    "scope": scope,
+                    "group": group,
+                    "display_lists": roots,
+                    "target_label": "",
+                    "label": f"{kind.title()} | {group}",
+                })
+
             for skeleton_path, supported in skeletons:
                 skeleton_name = skeleton_path.rsplit("/", 1)[-1]
                 label = f"Character | {group}"
