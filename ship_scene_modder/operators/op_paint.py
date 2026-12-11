@@ -19,7 +19,7 @@ from ..core.o2r import open_o2r
 from ..core.tex_codec import encode_replacement_texture, write_png_rgba
 from ..paths import game_archive, project_folder, project_subfolder
 from ..properties import is_static_import
-from .op_export_character import is_new_material, material_image
+from .op_export_character import is_new_image_material, material_image
 from .op_import_scene import _decode_scene_textures, _new_image, _texture_key
 
 
@@ -271,7 +271,7 @@ def normal_map_material(context):
         return None
     if material.get("ship_texture_path"):
         return material
-    if is_new_material(material) and material_image(material) is not None:
+    if is_new_image_material(material) and material_image(material) is not None:
         return material
     return None
 

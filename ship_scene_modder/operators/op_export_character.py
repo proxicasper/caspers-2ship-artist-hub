@@ -132,7 +132,7 @@ def material_image(material):
     return None
 
 
-def is_new_material(material):
+def is_new_image_material(material):
     """True for a brand-new (non-game) material: it has no imported game texture."""
     return (
         material is not None

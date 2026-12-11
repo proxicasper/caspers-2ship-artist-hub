@@ -26,7 +26,7 @@ from ..core.skeleton_parser import parse_object_skeleton
 from .op_export_character import (
     NewTextures,
     character_modifications,
-    is_new_material,
+    is_new_image_material,
     material_image,
     new_texture_path,
 )
@@ -269,7 +269,7 @@ def _normal_map_modifications(context, scene, collection_name=None, resource_fol
             if image is None:
                 continue
             diffuse_path = material.get("ship_texture_path")
-            if not diffuse_path and is_new_material(material):
+            if not diffuse_path and is_new_image_material(material):
                 # A brand-new material: its image is exported as shipTex_<hash>, and the
                 # engine finds the normal map next to it as shipTex_<hash>_nrm.
                 diffuse = material_image(material)
