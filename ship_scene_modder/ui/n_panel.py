@@ -12,6 +12,7 @@ from ..operators.op_expression import expression_material
 from ..operators.op_import_scene import import_progress
 from ..operators.op_paint import normal_map_label, normal_map_material
 from ..operators.op_animation import animation_target, character_armature
+from ..operators.op_moving_bones import draw_bone_toggle
 from ..paths import mods_folder, output_archive, preferences, project_folder
 from ..properties import is_full_scene, is_static_import
 
@@ -198,6 +199,17 @@ class VIEW3D_PT_ship_scene_modder(Panel):
 
         armature = character_armature(context)
         if armature is not None:
+            bones_box = layout.box()
+            bones_box.label(text="Bones", icon="BONE_DATA")
+            if context.object == armature and context.active_bone is not None:
+                draw_bone_toggle(bones_box, context)
+            else:
+                _draw_wrapped_text(
+                    bones_box,
+                    context,
+                    "Select a bone you added to choose whether it moves in the game "
+                    "(new bone) or only helps with rigging.",
+                )
             motion = layout.box()
             motion.label(text="Animation", icon="ARMATURE_DATA")
             action = armature.animation_data.action if armature.animation_data else None

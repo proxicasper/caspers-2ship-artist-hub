@@ -42,6 +42,7 @@ from ..core.character_writer import (
     vertex_resource_path,
 )
 from ..core.bone_helpers import game_parent_indices, helper_bone_map
+from .op_moving_bones import moving_bone_modifications
 from ..core.crc64 import crc64
 from ..core.f3d_parser import parse_scene
 from ..core.skeleton_parser import limb_with_translation
@@ -85,7 +86,11 @@ def _pose_matrices(armature):
 
 def helper_bones(armature):
     """``{helper bone name: game bone index it merges into}`` (the root if none above it)."""
-    return helper_bone_map(armature.data.bones, list(armature["ship_bone_names"]))
+    from .op_moving_bones import moving_bone_names
+
+    moving = set(moving_bone_names(armature))
+    helpers = helper_bone_map(armature.data.bones, list(armature["ship_bone_names"]))
+    return {name: index for name, index in helpers.items() if name not in moving}
 
 
 def game_parents(armature, names):
@@ -440,13 +445,19 @@ def character_modifications(context, archive, scene, skeleton, collection_name):
         raise ValueError(f"No vertex resource found in {scene} to copy a header from")
 
     new_textures = NewTextures(scene)
+    # New moving bones first: it refuses game parts weighted to them.
+    moving_changes, moving_report, moving_textures, moving_objects = moving_bone_modifications(
+        context, archive, scene, skeleton, armature, collection, pose_matrices, slot_of,
+        new_textures, _material_info,
+    )
     parts = []
     ignored = []
     for obj in _collection_objects(collection):
         if obj.type != "MESH":
             continue
         if "ship_own_limb" not in obj:
-            ignored.append(obj.name)
+            if obj.name not in moving_objects:
+                ignored.append(obj.name)
             continue
         parts.append(_PartExport(
             obj, armature, pose_inverse, slot_of, bone_index, archive, scene, new_textures,
@@ -506,6 +517,9 @@ def character_modifications(context, archive, scene, skeleton, collection_name):
             f"{result.vertex_count} vertices"
         )
 
+    modifications.update(moving_changes)
+    report.extend(moving_report)
+    used_textures |= moving_textures
     if used_textures:
         modifications.update(new_textures.resources(used_textures))
         report.append(f"{len(used_textures)} new textures")

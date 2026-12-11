@@ -22,17 +22,20 @@ but the order can change. Ideas and help are welcome; see [CONTRIBUTING.md](CONT
   game's. Verified in the game.
 - Longer or shorter bones: move a character's joints and every animation follows. Verified in the game.
 - Helper bones: add control, IK and weighting bones to a character's rig; they're merged away on export.
+- New moving bones on Link (tails, ears, extra joints), drawn by the Artist Hub engine. Verified in the game.
 - Scene visual and collision export.
 - Project folders, a progress bar while importing, and an export confirmation.
 
 ## Next
 
-1. **New moving bones.** Extra bones that move in the game, such as tails or extra joints (needs an engine
-   change, because the game fixes how many bones a character has).
+1. **Optional visual effects in the engine.** Bloom, ambient occlusion, colour grading and cel shading, each with
+   an in-game switch, plus more material maps alongside normal maps.
 2. **Testing on Windows, macOS and Blender 4.2**, including normal maps on DirectX 11 and Metal, and confirming the scene export path in the game.
 
 ## Later
 
+- New moving bones on other characters, blending them between animations, and following Link's upper-body
+  animations.
 - Characters built from "skin" or "curve" limbs (such as Epona).
 - Vertices blended between two bones.
 - Collision water boxes and camera data.

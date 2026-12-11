@@ -35,6 +35,7 @@ from ..core.skeleton_parser import (
 )
 from ..paths import game_archive
 from .op_export_character import check_skeleton_lock, game_parents
+from .op_moving_bones import MovingBones, animation_extra, blob_resource
 
 GAME_FPS = 20
 _COORDINATES = Matrix(((1.0, 0.0, 0.0), (0.0, 0.0, -1.0), (0.0, 1.0, 0.0)))
@@ -334,8 +335,9 @@ def _assign(armature, action):
             data.action_slot = slots[0]
 
 
-def _sample_action(context, armature, action, rest, lift, names):
-    """Per-frame game rotations, root positions, and joints that were moved, not turned."""
+def _sample_action(context, armature, action, rest, lift, names, moving=None):
+    """Per-frame game rotations, root positions, joints moved instead of turned, and the
+    new moving bones' game rotations (empty without new bones)."""
     start, end = (int(round(value)) for value in action.frame_range)
     bones = [armature.pose.bones[name] for name in names]
     local_inverse = [bone.bone.matrix_local.inverted() for bone in bones]
@@ -344,7 +346,10 @@ def _sample_action(context, armature, action, rest, lift, names):
         None if parent is None else rest[parent].inverted() @ rest[index].translation
         for index, parent in enumerate(parents)
     ]
-    rotations, roots, moved, scaled = [], [], set(), set()
+    extra_bones = [armature.pose.bones[name] for name in moving.names] if moving else []
+    extra_local_inverse = [bone.bone.matrix_local.inverted() for bone in extra_bones]
+    extra_rest = moving.rest[len(names):] if moving else []
+    rotations, roots, moved, scaled, extra = [], [], set(), set(), []
     for frame in range(start, end + 1):
         context.scene.frame_set(frame)
         world = [
@@ -360,7 +365,13 @@ def _sample_action(context, armature, action, rest, lift, names):
                 scaled.add(names[index])
         rotations.append([_game_rotation(matrix) for matrix in world])
         roots.append(_game_position(world[0].translation, lift))
-    return rotations, roots, parents, moved, scaled
+        if extra_bones:
+            extra_world = [
+                bone.matrix @ inverse @ matrix
+                for bone, inverse, matrix in zip(extra_bones, extra_local_inverse, extra_rest)
+            ]
+            extra.append(moving.frame_rotations(world + extra_world))
+    return rotations, roots, parents, moved, scaled, extra
 
 
 def animation_modifications(context, archive, skeleton):
@@ -385,6 +396,8 @@ def animation_modifications(context, archive, skeleton):
     skeleton, rest = edited_skeleton(armature, skeleton)
     names = list(armature["ship_bone_names"])
     order = armature.get("ship_tpose_euler_order", "ZYX")
+    moving = MovingBones(armature, rest, order)
+    moving_rest = [rotation for _code, _position, rotation in moving.rest_values()]
     limb_count = len(skeleton.limbs)
     modifications = {}
     written = []
@@ -402,13 +415,26 @@ def animation_modifications(context, archive, skeleton):
             if lift is None:
                 lift = _ground_lift(skeleton, original, order, rest)
             _assign(armature, action)
-            rotations, roots, parents, moved, scaled = _sample_action(
-                context, armature, action, rest, lift, names
+            rotations, roots, parents, moved, scaled, extra = _sample_action(
+                context, armature, action, rest, lift, names, moving
             )
             frames = frames_from_poses(rotations, roots, parents, order, original.frames)
+            label = path.rsplit("/", 1)[-1]
+            # New bones: write their motion when any of them leaves its rest pose.
+            if moving and any(
+                any(abs((a - b + 32768) % 65536 - 32768) > 2 for a, b in zip(rotation, rest_rotation))
+                for frame_rotations in extra
+                for rotation, rest_rotation in zip(frame_rotations, moving_rest)
+            ):
+                modifications[path + "_extra"] = blob_resource(
+                    animation_extra(len(moving.names), extra)
+                )
+                written.append(
+                    f"New-bone motion for {label} from {action.name} "
+                    "(needs the Casper's Artist Hub engine)"
+                )
             if frames_match(frames, original.frames):
                 continue
-            label = path.rsplit("/", 1)[-1]
             data = archive.read_entry(path)
             if animation_type(data) == ANIMATION_LINK:
                 data_path = player_data_path(data).removeprefix("__OTR__")

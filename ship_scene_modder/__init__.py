@@ -24,6 +24,9 @@ def register():
     for cls in PROPERTY_CLASSES:
         bpy.utils.register_class(cls)
     register_scene_properties()
+    from .operators.op_moving_bones import register_properties as register_bone_properties
+
+    register_bone_properties()
     for cls in OPERATOR_CLASSES + UI_CLASSES:
         bpy.utils.register_class(cls)
     _REGISTERED = True
@@ -41,6 +44,9 @@ def unregister():
     from .ui import CLASSES as UI_CLASSES
 
     unregister_scene_properties()
+    from .operators.op_moving_bones import unregister_properties as unregister_bone_properties
+
+    unregister_bone_properties()
     for cls in reversed(OPERATOR_CLASSES + UI_CLASSES):
         if hasattr(bpy.types, cls.__name__):
             bpy.utils.unregister_class(cls)

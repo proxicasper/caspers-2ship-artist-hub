@@ -123,6 +123,8 @@ if you don't want to skip ahead in your playthrough.
   the nearest game bone above it, and animations are read from where the game bones end up, so helpers that steer
   them with constraints still work. Keep the game's own bones, though: don't delete or rename them, and keep each
   one under the same game bone (a helper in between is fine). The game's animations turn bones by their number.
+- **New bones can move in the game** (tails, ears, extra joints) with the Artist Hub engine build. See
+  [New moving bones](#new-moving-bones).
 - **The root bone and the hip height stay put.** The root's position comes from each animation, so it can't move.
   Animations also set how high the hips are, so longer legs push the feet into the ground and shorter legs make them
   float.
@@ -256,12 +258,34 @@ poses can sink slightly into the floor in Blender, because the game handles heig
 
 ---
 
+### New moving bones
+
+Give a character parts that move on their own, such as a tail. They need the Artist Hub engine build (releases after
+v0.1.1); stock 2S2H loads the mod fine but doesn't draw the new parts.
+
+1. In Edit Mode, add the bones, parented to a game bone (for example the waist) or to each other.
+2. Select each one and tick **moves in the game** in the sidebar's **Bones** box. Bones you leave unticked are
+   helpers and aren't exported.
+3. Model the new part as **its own object** in the character's collection, with an Armature modifier, and weight it
+   to your new bones. Its edge vertices can be weighted to a body bone so the join stays closed. Game parts can't be
+   weighted to new bones (the export says so); keep those vertices in the new object.
+4. Give it a material: one of the character's own, or your own picture with **New Image Material**.
+5. Animate the new bones in any animation you edit, then export. In the game's own animations they hold the pose you
+   modelled.
+
+Good to know:
+
+- The game's skeleton and animations stay unchanged; the new bones live in extra files next to them.
+- New bones snap into each animation's pose instead of blending into it, and they follow the whole-body animation
+  (not the separate upper-body one Link uses while holding items).
+- New moving bones work on Link (all forms) so far.
+
 ## Not supported (yet)
 
 What's planned is in the [roadmap](ROADMAP.md).
 
-- New bones that move in the game (helper bones work, but they aren't exported), removing bones, and adding
-  brand-new animations (you can replace existing ones).
+- Removing bones, and adding brand-new animations (you can replace existing ones).
+- New moving bones on characters other than Link.
 - Characters built from "skin" or "curve" limbs (3 of 214 skeletons, including Epona); they're marked unsupported in
   the list.
 - Vertices blended between bones (each vertex follows one bone).

@@ -400,7 +400,8 @@ def _character_part(context):
 
 def _new_material_target(context):
     """The active object if new image materials can be exported from it: a character part,
-    or a mesh in an imported scene, room, static object or single mesh."""
+    a new mesh on a character (such as one for a new moving bone), or a mesh in an imported
+    scene, room, static object or single mesh."""
     obj = _character_part(context)
     if obj is not None:
         return obj
@@ -409,7 +410,7 @@ def _new_material_target(context):
     if (
         obj is None
         or obj.type != "MESH"
-        or not is_static_import(settings)
+        or not (is_static_import(settings) or settings.asset_kind == "character")
     ):
         return None
     collection = bpy.data.collections.get(settings.visual_collection_name)

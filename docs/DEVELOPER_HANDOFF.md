@@ -225,6 +225,17 @@ of a helper count toward the nearest game bone above it (root if none), weights 
 loading and sampling use the nearest game ancestor as each bone's parent; sampling reads evaluated `pose_bone.matrix`,
 so constraints driven by helpers are baked in.
 
+New moving bones (`operators/op_moving_bones.py`, engine `mm/2s2h/ExtraBones/` on the fork's `caspers-artist-hub`
+branch): growing the real skeleton would overflow fixed joint buffers on stock 2S2H (`PLAYER_LIMB_BUF_SIZE`), so new
+bones live in companion Blob resources. `<skeleton>_extra` ("XBN1": count; per bone s16 parent (>= 0 game limb,
+< 0 new bone -(p+1), parents first), s16 position[3], s16 rest rotation[3], u32-prefixed display-list path) and
+`<animation>_extra` ("XBA1": u16 bones, u16 frames, s16 rotation[frame][bone][3]). The engine hooks
+`SkelAnime_DrawFlexLod`: matrix slots grow to `dListCount + new bones` (new slots after the originals), and new bones
+are drawn after their parent limb using the SkelAnime inside the actor (animation path + `curFrame`, lerped).
+Exporter: bones with `Bone.ship_moves`; a new bone's frame takes its parent's orientation (rest rotation 0, keeping
+animated angles away from gimbal lock); new (non-imported) objects become one display list per owning new bone,
+rebuilt from a template part list with every vertex on an explicit 0x0D slot.
+
 ### Collision export (`core/col_codec.py`)
 
 Recomputes normals, distances and bounds, deduplicates vertices, keeps flags and the surface/camera/water tail
@@ -235,6 +246,7 @@ byte-for-byte, and gives untyped faces the type of the nearest original face of 
 | Area | Status |
 |---|---|
 | Unit tests | 45 passing. |
+| New moving bones | In the game: a two-bone checker tail on Human Link's waist draws, follows the hips and swings in the idle (Artist Hub engine). Blender: new-bone poses rebuilt from the exported values match within 0.009 BU. |
 | Catalog scan of the full base archive | 101 scenes, 298 rooms, 214 characters, 278 objects, 7,358 meshes. |
 | UV round trip | All textured vertex uses exact. |
 | Character writer | All 181 display lists of the five Link objects rebuild and re-parse to identical triangles. |
@@ -261,8 +273,7 @@ byte-for-byte, and gives untyped faces the type of the nearest original face of 
    it takes the extra vertex data (`CCFeaturesUseNormals`: default shader, at least one colour input, and at most 16
    vertex attributes in total); the interpreter asks `GfxRenderingAPI::ShaderUsesNormals(prg)`. There is no Vulkan
    renderer in 2S2H.
-2. **New moving bones** (needs an engine change: `PLAYER_LIMB_MAX` and the animation layout are fixed at 21 limbs
-   plus root for Link).
+2. **Optional visual effects in the engine** (bloom, AO, grading, cel shading; per-effect toggles).
 3. Skin/curve-limb skeletons, Master Quest scenes, collision water boxes and camera data.
 4. `tests/legacy/` harnesses still expect the sandbox paths they were written in (`/tmp/wb`, `/mnt/user-data/outputs`)
    and need adapting before they run.
