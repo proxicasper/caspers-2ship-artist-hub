@@ -244,12 +244,15 @@ What's planned is in the [roadmap](ROADMAP.md).
 Normal maps need a 2S2H build with normal-map support; stock 2S2H ignores them. Everything else in this extension
 works with stock 2S2H.
 
-**Getting the normal-map build:**
+**Getting the normal-map build:** it's a complete 2S2H, installed like the official one.
 
-1. Download `2ship-normalmaps-windows.zip`, `-mac.zip` or `-linux.zip` from the [Releases page](https://github.com/proxicasper/caspers-2ship-artist-hub/releases).
-2. Back up the 2S2H program and `2ship.o2r` in your 2S2H folder.
-3. Copy **both** files from the download into your 2S2H folder, replacing the old ones. They only work together.
-   Your `mm.o2r`, saves and mods stay as they are.
+1. Download `2ship-normalmaps-windows.zip`, `-mac.zip` or `-linux.zip` from the [Releases page](https://github.com/proxicasper/caspers-2ship-artist-hub/releases) and unzip it
+   into a **new folder**, separate from your normal 2S2H.
+2. Start it: `2ship.exe` on Windows, the `2Ship.dmg` app on macOS, `2ship.appimage` on Linux (you may need to make it
+   executable first). The first time, it builds its `mm.o2r` from your own ROM, like any 2S2H. You can also copy the
+   `mm.o2r` you already have into the folder.
+3. Put your mods in **this** install's `mods/` folder, and point the extension's **2S2H mods folder** setting there.
+   To bring your progress along, copy your `saves/` folder over.
 4. Normal maps only show with the **OpenGL** renderer for now. On Windows, pick OpenGL in 2S2H's graphics settings.
 
 The build looks exactly like stock 2S2H except for your normal maps. The engine changes themselves are in

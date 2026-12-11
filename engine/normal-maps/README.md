@@ -4,9 +4,9 @@ Stock 2 Ship 2 Harkinian ignores normal maps. These two patches add normal-map s
 Nothing else changes: a texture without a normal map looks exactly as it does in stock 2S2H, and the DirectX 11 and
 Metal renderers behave like stock.
 
-Most people don't need these files: ready-made builds for Windows, macOS and Linux are on this project's
-**Releases** page. Always install that build's `2s2h` program and its `2ship.o2r` **together**; mixing them with
-another 2S2H version breaks rendering.
+Most people don't need these files: complete ready-made builds for Windows, macOS and Linux are on this project's
+**Releases** page. If you build it yourself, always use the program and the `2ship.o2r` from the same build; mixing
+them with another 2S2H version breaks rendering.
 
 ## What the patches do
 
