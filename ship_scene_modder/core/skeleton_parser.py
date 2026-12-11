@@ -25,6 +25,8 @@ class SkeletonLimb:
     child_index: int
     sibling_index: int
     display_lists: tuple[str, ...]
+    # Byte offset of the <hhh> joint translation in the limb resource (header included).
+    translation_offset: int = -1
 
 
 @dataclass(frozen=True)
@@ -152,6 +154,7 @@ def _parse_limb(archive: Any, path: str, object_prefix: str) -> SkeletonLimb:
     reader.read_string()
     display_list_1 = _resolve_resource_path(reader.read_string(), object_prefix)
     display_list_2 = _resolve_resource_path(reader.read_string(), object_prefix)
+    translation_offset = OTR_HEADER_SIZE + reader.offset
     translation = reader.unpack("<hhh")
     child_index, sibling_index = reader.unpack("<BB")
     if reader.remaining and any(reader.data[reader.offset:]):
@@ -167,6 +170,7 @@ def _parse_limb(archive: Any, path: str, object_prefix: str) -> SkeletonLimb:
         child_index=child_index,
         sibling_index=sibling_index,
         display_lists=display_lists,
+        translation_offset=translation_offset,
     )
 
 
@@ -519,7 +523,23 @@ __all__ = [
     "Skeleton",
     "SkeletonAnimationFrame",
     "SkeletonLimb",
+    "limb_with_translation",
     "parse_object_skeleton",
     "parse_player_animation_frame",
     "parse_skeleton_rest_pose",
 ]
+
+
+def limb_with_translation(data: bytes, limb: SkeletonLimb, translation) -> bytes:
+    """Return a limb resource with its joint translation (game units, parent space) replaced."""
+    if limb.translation_offset < OTR_HEADER_SIZE or limb.translation_offset + 6 > len(data):
+        raise ValueError(f"Joint translation offset is unknown for {limb.resource_path}")
+    values = tuple(int(round(value)) for value in translation)
+    if any(not -32768 <= value <= 32767 for value in values):
+        raise ValueError(
+            f"Joint of {limb.resource_path.rsplit('/', 1)[-1]} is too far from its parent "
+            f"({values}); the game stores joints as 16-bit numbers"
+        )
+    patched = bytearray(data)
+    struct.pack_into("<hhh", patched, limb.translation_offset, *values)
+    return bytes(patched)

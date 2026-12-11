@@ -2,10 +2,11 @@
 
 Rules (see core/character_writer.py for the display-list side):
 
-* The skeleton is locked. Animations store one rotation per bone and take the
-  root height from the animation, and held items are placed relative to the
-  hand bones, so the bone count, order and joint positions must match the
-  imported character. Mesh, UV, vertex colour and material edits are free.
+* Bones can't be added, removed, renamed or reordered: animations store one
+  rotation per bone, by number. Joints can be moved (longer or shorter bones):
+  each moved joint is written as a new translation from its parent. The root
+  joint can't move, because its position comes from the animation.
+  Mesh, UV, vertex colour and material edits are free.
 * Each vertex follows one bone: its strongest vertex group. Only limbs that
   draw a mesh have a matrix slot (all slots are filled before the GPU runs the
   list); a vertex weighted to any other bone follows its part's own bone.
@@ -37,6 +38,7 @@ from ..core.character_writer import (
 )
 from ..core.crc64 import crc64
 from ..core.f3d_parser import parse_scene
+from ..core.skeleton_parser import limb_with_translation
 from ..core.tex_codec import encode_new_texture
 from ..core.uv_mapping import mode_key, uv_to_raw
 
@@ -76,7 +78,13 @@ def _pose_matrices(armature):
 
 
 def check_skeleton_lock(armature, skeleton, pose_matrices):
-    """Raise ValueError if bones were added, removed, renamed or moved."""
+    """Check the bones still match the game's and return the edited joints.
+
+    Raises ValueError if bones were added, removed, renamed or reordered, or the root
+    joint moved. Returns ``(pose matrices with moved joints, {limb index: new game
+    translation}, moved bone names)``. A joint within half a game unit of where it was
+    imported counts as unmoved and keeps its exact original values.
+    """
     names = list(armature["ship_bone_names"])
     bones = list(armature.data.bones)
     if len(names) != len(skeleton.limbs) or len(pose_matrices) != len(skeleton.limbs):
@@ -87,16 +95,32 @@ def check_skeleton_lock(armature, skeleton, pose_matrices):
             "the game's animations address bones by number. Undo the bone changes."
         )
     moved = [
-        bone.name for bone, matrix in zip(bones, pose_matrices)
-        if (bone.head_local - matrix.translation).length > JOINT_TOLERANCE
+        (bone.head_local - matrix.translation).length > JOINT_TOLERANCE
+        for bone, matrix in zip(bones, pose_matrices)
     ]
-    if moved:
-        raise ValueError(
-            f"Joint positions changed ({', '.join(moved[:4])}"
-            f"{', ...' if len(moved) > 4 else ''}). The skeleton is locked: animations take "
-            "their height from the original joints and held items sit on the hand bones. "
-            "Move the mesh, not the bones."
+    for index, parent in enumerate(skeleton.parents):
+        if parent is None and moved[index]:
+            raise ValueError(
+                f"The root bone {bones[index].name} was moved. Its position comes from the "
+                "game's animations, so it can't change; move the other joints instead."
+            )
+    edited = []
+    for index, (bone, matrix) in enumerate(zip(bones, pose_matrices)):
+        if moved[index]:
+            matrix = matrix.copy()
+            matrix.translation = bone.head_local
+        edited.append(matrix)
+    translations = {}
+    for index, parent in enumerate(skeleton.parents):
+        if parent is None or not (moved[index] or moved[parent]):
+            continue
+        offset = edited[parent].to_3x3().inverted() @ (
+            edited[index].translation - edited[parent].translation
         )
+        translation = tuple(int(round(value / GAME_SCALE)) for value in _game_direction(offset))
+        if translation != tuple(skeleton.limbs[index].translation):
+            translations[index] = translation
+    return edited, translations, [bone.name for bone, flag in zip(bones, moved) if flag]
 
 
 def _blender_to_game(vector):
@@ -361,8 +385,11 @@ def character_modifications(context, archive, scene, skeleton, collection_name):
     if collection is None:
         raise ValueError(f"Collection {collection_name!r} not found; import the character first")
     armature = _armature(collection)
-    pose_matrices = _pose_matrices(armature)
-    check_skeleton_lock(armature, skeleton, pose_matrices)
+    pose_matrices, joint_translations, moved_joints = check_skeleton_lock(
+        armature, skeleton, _pose_matrices(armature)
+    )
+    # The mesh is un-posed relative to the moved joints, so the game shows it where it
+    # sits in Blender.
     pose_inverse = [matrix.inverted() for matrix in pose_matrices]
     slot_of = {
         limb: slot for slot, limb in enumerate(armature["ship_matrix_limb_order"])
@@ -453,6 +480,18 @@ def character_modifications(context, archive, scene, skeleton, collection_name):
         report.append(
             "New materials on " + ", ".join(kept_combiner[:3])
             + " are coloured the way that part mixes its textures (it may tint them)"
+        )
+    for index, translation in sorted(joint_translations.items()):
+        limb = skeleton.limbs[index]
+        limb_data = archive.read_entry(limb.resource_path)
+        if limb_data is None:
+            raise ValueError(f"Missing skeleton limb {limb.resource_path}")
+        modifications[limb.resource_path] = limb_with_translation(limb_data, limb, translation)
+    if joint_translations:
+        report.append(
+            f"{len(joint_translations)} joints moved ({', '.join(moved_joints[:4])}"
+            f"{', ...' if len(moved_joints) > 4 else ''}). Animations still set the hip height, "
+            "so longer or shorter legs can make the feet sink into or float above the ground."
         )
     if modifications:
         skeleton_data = archive.read_entry(skeleton.resource_path)

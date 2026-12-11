@@ -114,10 +114,13 @@ if you don't want to skip ahead in your playthrough.
 
 ### Editing characters
 
-- **The skeleton is locked.** You can reshape, add to, delete from and re-UV the mesh as much as you like, but don't
-  add, remove, rename or move bones. The game's animations rotate bones by their number and take the character's
-  height from the original joints, and held items are placed relative to the hand bones. The exporter checks this and
-  explains what to undo if a bone changed.
+- **Bones can be longer or shorter, but not added or removed.** In Edit Mode you can move any joint (for example,
+  drag the head up for a longer neck, or the hands out for longer arms) and every animation follows the new
+  proportions. Move the mesh along with the bone; the game shows the mesh exactly where it sits in Blender. Don't
+  add, remove, rename or reorder bones: the game's animations rotate bones by their number.
+- **The root bone and the hip height stay put.** The root's position comes from each animation, so it can't move.
+  Animations also set how high the hips are, so longer legs push the feet into the ground and shorter legs make them
+  float.
 - **Each vertex follows one bone.** The game can't blend a vertex between two bones, so the exporter uses each
   vertex's strongest vertex group. Weighting a vertex to a neighbouring bone (for example a neck vertex to the torso)
   is fine; that's how the original models join their parts.
@@ -125,7 +128,7 @@ if you don't want to skip ahead in your playthrough.
   transform the mesh can use. Vertices weighted to them follow their part's own bone instead, and the export tells
   you how many.
 - **Materials.** A face can switch to any material that the same part (head, hand, ...) already uses, or to a
-  brand-new image of your own (see [Brand-new materials](#brand-new-materials-characters)).
+  brand-new image of your own (see [Brand-new materials](#brand-new-materials)).
 - **Only parts you changed are exported.** Everything else in the game stays as it was.
 - **Swappable parts are separate objects.** Hand, sword and shield variants live in the hidden `…_Attachments`
   collection, and the far-away low-detail meshes in `…_FarLOD`. Edit them like any other part.

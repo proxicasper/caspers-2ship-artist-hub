@@ -234,8 +234,8 @@ class VIEW3D_PT_ship_scene_modder(Panel):
             _draw_wrapped_text(
                 exports,
                 context,
-                "Character export writes the edited parts. The skeleton is locked: "
-                "edit the mesh, not the bones.",
+                "Character export writes the edited parts. Joints can move (longer or "
+                "shorter bones); bones can't be added or removed.",
             )
         elif not full_scene:
             _draw_wrapped_text(

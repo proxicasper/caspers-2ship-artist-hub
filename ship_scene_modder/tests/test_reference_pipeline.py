@@ -649,6 +649,24 @@ class ReferencePipelineTests(unittest.TestCase):
             ),
         )
 
+    def test_limb_translation_can_be_rewritten(self):
+        from ship_scene_modder.core.skeleton_parser import limb_with_translation
+
+        archive = _skeleton_fixture()
+        skeleton = parse_object_skeleton(archive, "TEST_SKELETON")
+        child = skeleton.limbs[1]
+        patched = dict(archive)
+        patched[child.resource_path] = limb_with_translation(
+            archive[child.resource_path], child, (-5, 120, 7)
+        )
+        reparsed = parse_object_skeleton(patched, "TEST_SKELETON")
+        self.assertEqual(reparsed.limbs[1].translation, (-5, 120, 7))
+        self.assertEqual(reparsed.limbs[1].display_lists, child.display_lists)
+        self.assertEqual(reparsed.parents, skeleton.parents)
+        self.assertEqual(len(patched[child.resource_path]), len(archive[child.resource_path]))
+        with self.assertRaises(ValueError):
+            limb_with_translation(archive[child.resource_path], child, (0, 40000, 0))
+
     def test_skeleton_parser_accepts_standard_limbs(self):
         skeleton = parse_object_skeleton(
             _skeleton_fixture(limb_type=1), "TEST_SKELETON"
