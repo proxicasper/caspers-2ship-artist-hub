@@ -133,6 +133,10 @@ if you don't want to skip ahead in your playthrough.
   or a tail that bends smoothly). Weights beyond the two strongest are ignored. On a standard 2Ship2Harkinian the
   vertex follows its strongest bone only. Weighting a vertex fully to a neighbouring bone (for example a neck vertex
   to the torso) works everywhere; that's how the original models join their parts.
+- **Epona's body follows many bones at once.** Her body is a "skin" mesh: each vertex can be weighted to several
+  bones (the game uses up to five), and the export keeps all of your weights as whole percentages. Vertices you don't
+  move or reweight keep the game's exact data. With the Artist Hub engine her body moves smoothly at any frame rate
+  (a standard 2Ship2Harkinian updates it 20 times a second). New moving bones can't be added to her yet.
 - **Bones without a mesh can't hold vertices.** A few bones (such as the root) draw nothing in the game and have no
   transform the mesh can use. Vertices weighted to them follow their part's own bone instead, and the export tells
   you how many.
@@ -290,8 +294,10 @@ Good to know:
 What's planned is in the [roadmap](ROADMAP.md).
 
 - Removing bones, and adding brand-new animations (you can replace existing ones).
-- Characters built from "skin" or "curve" limbs (3 of 214 skeletons, including Epona); they're marked unsupported in
-  the list.
+- New moving bones on Epona (her body is a skin mesh the game draws with its own code). Editing her mesh, weights and
+  animations works.
+- The two "curve" skeletons (the treasure-chest light beam and the Song of Time warp effect); they're marked
+  unsupported in the list.
 - Parts the game positions with their own built-in placement (such as the shield on Link's back) are shown in an
   approximate spot in Blender. They still export correctly.
 - Collision water boxes and camera data (kept unchanged from the game).

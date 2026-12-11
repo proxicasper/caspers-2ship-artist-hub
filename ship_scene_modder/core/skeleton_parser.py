@@ -14,7 +14,32 @@ PLAYER_ANIMATION_DATA_MAGIC = b"MAPO"
 NO_LIMB_INDEX = 0xFF
 LIMB_STANDARD = 1
 LIMB_LOD = 2
+LIMB_SKIN = 3
+# Skin limb segment types: an animated (weighted) mesh, or a plain display list.
+SKIN_ANIMATED = 4
+SKIN_DISPLAY_LIST = 11
 ANIMATION_LINK = 1
+
+
+@dataclass(frozen=True)
+class SkinModification:
+    """One position of a skin mesh, shared by several vertex records.
+
+    The game places it at the sum of ``weight / 100 * (limb matrix @ offset)`` over
+    ``transforms`` = ((limb, (x, y, z), weight), ...); normals turn with the limb of
+    ``transforms[main]``. ``vertices`` = ((index, s, t, nx, ny, nz, alpha), ...) into the
+    limb's vertex buffer."""
+    main: int
+    vertices: tuple[tuple[int, int, int, int, int, int, int], ...]
+    transforms: tuple[tuple[int, tuple[int, int, int], int], ...]
+
+
+@dataclass(frozen=True)
+class SkinData:
+    """An animated skin limb: a vertex buffer the game fills each frame (segment 8)."""
+    vertex_count: int
+    modifications: tuple[SkinModification, ...]
+    display_list: str
 
 
 @dataclass(frozen=True)
@@ -27,6 +52,8 @@ class SkeletonLimb:
     display_lists: tuple[str, ...]
     # Byte offset of the <hhh> joint translation in the limb resource (header included).
     translation_offset: int = -1
+    # Skin limbs (Epona): their weighted mesh, if this limb has one.
+    skin: Optional[SkinData] = None
 
 
 @dataclass(frozen=True)
@@ -128,27 +155,41 @@ def _parse_limb(archive: Any, path: str, object_prefix: str) -> SkeletonLimb:
     if data is None:
         raise ValueError(f"Missing skeleton limb resource: {path}")
     reader = _Reader(_resource_payload(data, SKELETON_LIMB_MAGIC, path), path)
-    limb_type, _skin_segment_type = reader.unpack("<BB")
-    if limb_type not in (LIMB_STANDARD, LIMB_LOD):
+    limb_type, skin_segment_type = reader.unpack("<BB")
+    if limb_type not in (LIMB_STANDARD, LIMB_LOD, LIMB_SKIN):
         raise ValueError(
-            f"Unsupported limb type {limb_type} in {path}; only Standard and LOD limbs are supported"
+            f"Unsupported limb type {limb_type} in {path}; only Standard, LOD and skin "
+            "limbs are supported"
         )
 
-    reader.read_string()
-    reader.unpack("<H")
+    skin_display_list = _resolve_resource_path(reader.read_string(), object_prefix)
+    (skin_vertex_count,) = reader.unpack("<H")
     (modification_count,) = reader.unpack("<I")
+    modifications = []
     for _ in range(modification_count):
-        reader.unpack("<H")
+        (main,) = reader.unpack("<H")
         (vertex_count,) = reader.unpack("<i")
         if vertex_count < 0:
             raise ValueError(f"Invalid skin vertex count in skeleton limb {path}")
-        reader.skip(vertex_count * 10)
+        vertices = tuple(reader.unpack("<hhhbbbB") for _ in range(vertex_count))
         (transformation_count,) = reader.unpack("<i")
         if transformation_count < 0:
             raise ValueError(f"Invalid skin transformation count in skeleton limb {path}")
-        reader.skip(transformation_count * 8)
+        transforms = []
+        for _ in range(transformation_count):
+            limb, x, y, z, weight = reader.unpack("<BhhhB")
+            transforms.append((limb, (x, y, z), weight))
+        if transforms and not 0 <= main < len(transforms):
+            raise ValueError(f"Invalid skin main transformation in skeleton limb {path}")
+        modifications.append(SkinModification(main, vertices, tuple(transforms)))
 
-    reader.read_string()
+    animated_display_list = _resolve_resource_path(reader.read_string(), object_prefix)
+    skin = None
+    if limb_type == LIMB_SKIN and skin_segment_type == SKIN_ANIMATED and animated_display_list:
+        for modification in modifications:
+            if any(not 0 <= vertex[0] < skin_vertex_count for vertex in modification.vertices):
+                raise ValueError(f"Skin vertex index out of range in skeleton limb {path}")
+        skin = SkinData(skin_vertex_count, tuple(modifications), animated_display_list)
     reader.skip(12 + 6)
     reader.read_string()
     reader.read_string()
@@ -160,9 +201,12 @@ def _parse_limb(archive: Any, path: str, object_prefix: str) -> SkeletonLimb:
     if reader.remaining and any(reader.data[reader.offset:]):
         raise ValueError(f"Unexpected data at end of skeleton limb resource: {path}")
 
-    display_lists = tuple(dict.fromkeys(
-        name for name in (display_list_1, display_list_2) if name
-    ))
+    if limb_type == LIMB_SKIN:
+        # Skin limbs draw either a plain list (with the limb's matrix) or their skin mesh.
+        candidates = (skin_display_list,) if skin_segment_type == SKIN_DISPLAY_LIST else ()
+    else:
+        candidates = (display_list_1, display_list_2)
+    display_lists = tuple(dict.fromkeys(name for name in candidates if name))
     return SkeletonLimb(
         resource_path=path,
         limb_type=limb_type,
@@ -171,6 +215,7 @@ def _parse_limb(archive: Any, path: str, object_prefix: str) -> SkeletonLimb:
         sibling_index=sibling_index,
         display_lists=display_lists,
         translation_offset=translation_offset,
+        skin=skin,
     )
 
 
@@ -239,14 +284,15 @@ def parse_object_skeleton(
     skeleton_type, limb_type, limb_count, display_list_count, table_type, table_count = (
         reader.unpack("<BBIIBI")
     )
+    skin = skeleton_type == 0 and limb_type == LIMB_SKIN and table_type == LIMB_SKIN
     if skeleton_type not in (0, 1):
         raise ValueError(
             f"{object_name} uses a skeleton type the extension can't import yet "
             f"(type {skeleton_type}, skin/curve limbs, like Epona)"
         )
-    if limb_type not in (LIMB_STANDARD, LIMB_LOD) or table_type not in (
+    if not skin and (limb_type not in (LIMB_STANDARD, LIMB_LOD) or table_type not in (
         LIMB_STANDARD, LIMB_LOD
-    ):
+    )):
         raise ValueError(
             f"{object_name} uses limbs the extension can't import yet "
             f"(limb type {limb_type}/{table_type}, skin/curve limbs, like Epona)"
@@ -270,7 +316,9 @@ def parse_object_skeleton(
             raise ValueError(f"Child limb index out of range in {limb.resource_path}")
         if limb.sibling_index != NO_LIMB_INDEX and limb.sibling_index >= limb_count:
             raise ValueError(f"Sibling limb index out of range in {limb.resource_path}")
-        if limb.limb_type not in (LIMB_STANDARD, LIMB_LOD):
+        if limb.limb_type != (LIMB_SKIN if skin else limb.limb_type) or limb.limb_type not in (
+            LIMB_STANDARD, LIMB_LOD, LIMB_SKIN
+        ):
             raise ValueError(f"Unsupported limb type at index {index} in {resource_path}")
 
     # Parse rest pose from animation data
@@ -529,6 +577,8 @@ __all__ = [
     "Skeleton",
     "SkeletonAnimationFrame",
     "SkeletonLimb",
+    "SkinData",
+    "SkinModification",
     "limb_with_translation",
     "parse_object_skeleton",
     "parse_player_animation_frame",

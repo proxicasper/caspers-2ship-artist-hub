@@ -19,6 +19,7 @@ from ..core.character_parts import (
 )
 from ..core.col_codec import parse_collision_header
 from ..core.f3d_parser import parse_scene
+from ..core.skin import parse_skin_limb
 from ..core.o2r import open_o2r
 from ..paths import game_archive
 from ..core.skeleton_parser import (
@@ -669,7 +670,21 @@ def _create_limb_visual_object(
     vertex_remap = {key: index for index, key in enumerate(vertex_keys)}
     coordinates = []
     vertex_limb_indices = []
+    skin_weights = scene_data.get("skin_weights")
+    vertex_weights = []
     for vertex_index, matrix_ref in vertex_keys:
+        if skin_weights is not None:
+            # A skin vertex sits at the weighted mix of its bones' placements.
+            weights = skin_weights.get(vertex_index, ())
+            position = Vector((0.0, 0.0, 0.0))
+            for weight_limb, offset, weight in weights:
+                position += weight * (pose_matrices[weight_limb] @ Vector(_game_to_blender(offset)))
+            coordinates.append(tuple(position))
+            vertex_weights.append({limb_: weight for limb_, _offset, weight in weights})
+            vertex_limb_indices.append(
+                max(weights, key=lambda item: item[2])[0] if weights else limb_index
+            )
+            continue
         matrix_limb_index = _matrix_limb_index(
             matrix_ref, limb_index, matrix_limb_order
         )
@@ -807,6 +822,15 @@ def _create_limb_visual_object(
         obj["ship_limb_index"] = limb_index
     collection.objects.link(obj)
     obj.parent = armature_object
+    if skin_weights is not None:
+        groups = {}
+        for vertex, weights in enumerate(vertex_weights):
+            for weight_limb, weight in weights.items():
+                if weight_limb not in groups:
+                    groups[weight_limb] = obj.vertex_groups.new(name=bone_names[weight_limb])
+                groups[weight_limb].add([vertex], weight, "REPLACE")
+        obj["ship_skin"] = True
+        vertex_limb_indices = []
     for matrix_limb_index in sorted(set(vertex_limb_indices)):
         vertex_group = obj.vertex_groups.new(name=bone_names[matrix_limb_index])
         vertex_indices = [
@@ -1000,7 +1024,11 @@ def _create_skeleton_visual_collection(
         image_cache = {}
         material_cache = {}
         for limb_index, limb, scene_data, decoded in limb_parts:
-            if not limb.display_lists:
+            root_list = (
+                limb.skin.display_list if limb.skin is not None
+                else (limb.display_lists[0] if limb.display_lists else None)
+            )
+            if root_list is None:
                 continue
             limb_object = _create_limb_visual_object(
                 context,
@@ -1020,7 +1048,7 @@ def _create_skeleton_visual_collection(
                 created_materials,
             )
             if limb_object is not None:
-                limb_object["ship_root_dls"] = [limb.display_lists[0]]
+                limb_object["ship_root_dls"] = [root_list]
         _create_attachment_objects(
             context,
             collection,
@@ -1251,6 +1279,14 @@ class SHIP_SCENEMODDER_OT_import_scene(Operator):
                             0.05 + 0.5 * limb_index / len(skeleton.limbs),
                             f"Reading {limb.resource_path.rsplit('/', 1)[-1]}",
                         )
+                        if limb.skin is not None:
+                            limb_scene_data = parse_skin_limb(archive, scene, limb)
+                            limb_parts.append((
+                                limb_index, limb, limb_scene_data,
+                                _decode_scene_textures(archive, limb_scene_data["materials"]),
+                            ))
+                            visual_face_count += len(limb_scene_data["faces"])
+                            continue
                         display_lists = tuple(
                             path for path in limb.display_lists if path
                         )

@@ -1209,6 +1209,73 @@ class ReferencePipelineTests(unittest.TestCase):
             struct.unpack_from("<HHBx3h", data, offset + 4), (index, 12, 64, 1, -2, 3)
         )
 
+    def test_skin_mesh_vertices_and_weights(self):
+        from ship_scene_modder.core.skeleton_parser import SkinData, SkinModification
+        from ship_scene_modder.core.skin import skin_vertex_records, skin_vertex_weights
+
+        skin = SkinData(3, (
+            SkinModification(0, ((0, 32, 64, -1, 2, 127, 255),), ((4, (10, 20, 30), 100),)),
+            SkinModification(1, ((1, 0, 0, 0, 0, 0, 200), (2, 5, 6, 0, 0, 0, 255)),
+                             ((4, (1, 2, 3), 60), (7, (4, 5, 6), 40))),
+        ), "objects/obj/obj_DL_0")
+        records = skin_vertex_records(skin)
+        self.assertEqual(records[0], (0, 0, 0, 0, 32, 64, 0xFF, 2, 127, 255))
+        self.assertEqual(records[2][4:6], (5, 6))
+        weights = skin_vertex_weights(skin)
+        self.assertEqual(weights[0], ((4, (10, 20, 30), 1.0),))
+        self.assertEqual(weights[1], weights[2])
+        self.assertEqual(weights[1], ((4, (1, 2, 3), 0.6), (7, (4, 5, 6), 0.4)))
+
+        # A skin display list loads those records from segment 8.
+        header = bytearray(0x40)
+        header[4:8] = b"TLDO"
+        commands = struct.pack(
+            "<IIIIII",
+            (0x01 << 24) | (3 << 12) | (3 << 1), 0x08000001,
+            (0x05 << 24) | (0 << 16) | (2 << 8) | 4, 0,
+            0xDF000000, 0,
+        )
+        archive = {"objects/obj/obj_DL_0": bytes(header) + bytes(8) + commands}
+        parsed = parse_scene(
+            archive, "obj", resource_folder="objects", display_lists=["objects/obj/obj_DL_0"],
+            segment_vertices={8: ("skin", records)},
+        )
+        self.assertEqual(parsed["diagnostics"]["problems"], {})
+        self.assertEqual(parsed["vertex_files"], [["skin", 0, 3]])
+        self.assertEqual(parsed["faces"][0][:3], [0, 1, 2])
+
+    def test_skin_percent_weights_and_limb_rewrite(self):
+        from ship_scene_modder.core.skeleton_parser import SkinModification
+        from ship_scene_modder.core.skin import percent_weights, skin_limb_resource
+
+        self.assertEqual(percent_weights([(1, 1.0), (2, 1.0), (3, 1.0)]), [(1, 34), (2, 33), (3, 33)])
+        self.assertEqual(percent_weights([(4, 0.995), (5, 0.005)]), [(4, 100)])
+        self.assertEqual(percent_weights([]), [])
+
+        def string(text):
+            return struct.pack("<i", len(text)) + text.encode()
+
+        def limb(modifications_bytes, count):
+            header = bytearray(0x40)
+            header[4:8] = b"BLSO"
+            return (bytes(header) + bytes((3, 4)) + string("") + struct.pack("<HI", 1, count)
+                    + modifications_bytes + string("objects/o/o_DL_0") + b"TAIL")
+
+        old = limb(struct.pack("<Hi", 0, 1) + struct.pack("<hhhbbbB", 0, 1, 2, 3, 4, 5, 6)
+                   + struct.pack("<i", 1) + struct.pack("<BhhhB", 2, 7, 8, 9, 100), 1)
+        new = skin_limb_resource(old, "objects/o/limb", 2, [
+            SkinModification(1, ((0, 1, 2, 3, 4, 5, 6), (1, 0, 0, 0, 0, 127, 255)),
+                             ((2, (1, 2, 3), 60), (3, (-4, 5, -6), 40))),
+        ])
+        self.assertEqual(new[1], 1)
+        self.assertTrue(new.endswith(string("objects/o/o_DL_0") + b"TAIL"))
+        expected = (struct.pack("<HI", 2, 1) + struct.pack("<Hi", 1, 2)
+                    + struct.pack("<hhhbbbB", 0, 1, 2, 3, 4, 5, 6)
+                    + struct.pack("<hhhbbbB", 1, 0, 0, 0, 0, 127, 255)
+                    + struct.pack("<i", 2) + struct.pack("<BhhhB", 2, 1, 2, 3, 60)
+                    + struct.pack("<BhhhB", 3, -4, 5, -6, 40))
+        self.assertIn(expected, new)
+
     def test_two_strongest_bones(self):
         self.assertEqual(two_strongest({}), (None, None, 0))
         self.assertEqual(two_strongest({3: 1.0}), (3, None, 0))

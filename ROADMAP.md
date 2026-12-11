@@ -27,6 +27,8 @@ but the order can change. Ideas and help are welcome; see [CONTRIBUTING.md](CONT
 - Characters other than Link import standing in their own idle pose, facing forward.
 - Vertices blended between two bones, on new parts and on the game's own parts; drawn by the Artist Hub engine.
   Verified in the game.
+- Epona: import, and mesh and weight export of her skin body; smooth at any frame rate with the Artist Hub
+  engine. Verified in the game.
 - Scene visual and collision export.
 - Project folders, a progress bar while importing, and an export confirmation.
 
@@ -38,7 +40,6 @@ but the order can change. Ideas and help are welcome; see [CONTRIBUTING.md](CONT
 
 ## Later
 
-- Characters built from "skin" or "curve" limbs (such as Epona).
+- "Curve" skeletons (the treasure-chest light beam and the Song of Time warp effect), and new moving bones on Epona.
 - Collision water boxes and camera data.
-- Master Quest scene folders.
 - Viewport overlays for collision surface types.

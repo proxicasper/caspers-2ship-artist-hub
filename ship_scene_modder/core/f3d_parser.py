@@ -90,6 +90,7 @@ def parse_scene(
     resource_folder: str = "scenes/nonmq",
     display_lists: Optional[Iterable[str]] = None,
     merge_identical_roots: bool = False,
+    segment_vertices: Optional[Dict[int, Tuple[str, list]]] = None,
 ) -> Dict[str, Any]:
     """Parse a scene or object resource group and retain source command offsets.
 
@@ -100,6 +101,10 @@ def parse_scene(
     With ``merge_identical_roots``, root lists that are byte-for-byte copies of an earlier
     root (alternate room setups, an object's day and night lists) are not walked again;
     ``twin_lists`` maps each walked root to its copies so a writer can keep them in step.
+
+    ``segment_vertices`` maps a runtime segment to ``(name, records)``: vertex records the
+    game builds while playing (a skin mesh's segment 8). G_VTX loads from that segment read
+    them, and they are listed after the archive's vertex arrays under ``name``.
     """
     prefix = f"{resource_folder}/{scene}/"
     selected_display_lists = (
@@ -132,6 +137,14 @@ def parse_scene(
         vertex_bases[name] = vertex_count
         vertex_files.append([name, vertex_count, count])
         vertex_count += count
+    segment_arrays: Dict[int, str] = {}
+    for segment, (name, records) in sorted((segment_vertices or {}).items()):
+        vertex_arrays[name] = [tuple(record) for record in records]
+        vertex_bases[name] = vertex_count
+        vertex_files.append([name, vertex_count, len(records)])
+        vertex_count += len(records)
+        vertex_names.append(name)
+        segment_arrays[segment] = name
 
     texture_info: Dict[str, Tuple[int, int, int]] = {}
     for name in scene_names:
@@ -362,6 +375,23 @@ def parse_scene(
             opcode = word0 >> 24
             if opcode == 0xDF:
                 return
+            if opcode == 0x01:
+                # G_VTX from a runtime segment (skin meshes); other sources are unknown.
+                count = (word0 >> 12) & 0xFF
+                first_slot = ((word0 >> 1) & 0x7F) - count
+                array = segment_arrays.get((word1 >> 24) & 0x0F)
+                offset = word1 & 0x00FFFFFE
+                if array is None:
+                    unknown_ops[opcode] += 1
+                    unknown_examples.setdefault(opcode, f"{name.rsplit('/', 1)[-1]} @0x{pos:X}")
+                    return
+                if first_slot < 0 or offset % 16 or offset // 16 + count > len(vertex_arrays[array]):
+                    problems["vertex load out of range"] += 1
+                else:
+                    for k in range(count):
+                        vertex_buffer[first_slot + k] = (array, offset // 16 + k, current_matrix_ref)
+                pos += 8
+                continue
             if opcode in BIG_COMMANDS:
                 if pos + 16 > len(data):
                     problems["truncated 16-byte command"] += 1

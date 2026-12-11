@@ -77,8 +77,10 @@ def scan_archive_assets(archive_path: str | Path) -> List[Dict[str, object]]:
                 limb_type = header[0x41] if len(header) > 0x41 else -1
                 entry["skeletons"].append((
                     name,
-                    skeleton_type in _SUPPORTED_SKELETON_TYPES
-                    and limb_type in _SUPPORTED_LIMB_TYPES,
+                    (skeleton_type in _SUPPORTED_SKELETON_TYPES
+                     and limb_type in _SUPPORTED_LIMB_TYPES)
+                    # Skin skeletons (Epona).
+                    or (skeleton_type == 0 and limb_type == 3),
                 ))
 
         records = []
@@ -111,7 +113,7 @@ def scan_archive_assets(archive_path: str | Path) -> List[Dict[str, object]]:
                 if len(skeletons) > 1:
                     label += f" / {skeleton_name}"
                 if not supported:
-                    label += " (skin/curve limbs, unsupported)"
+                    label += " (curve limbs, unsupported)"
                 character_records.append({
                     "kind": "character",
                     "scope": scope,

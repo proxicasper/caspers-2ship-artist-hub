@@ -26,7 +26,8 @@ VERTEX_BUFFER_SLOTS = 32
 DYNAMIC_MATRIX_SEGMENT = 0x0D
 MATRIX_SIZE = 0x40
 G_MTX_LOAD_MODELVIEW = 0xDA380003
-_GEOMETRY_OPCODES = frozenset({0x32, 0x05, 0x06, 0x07})
+# 0x01: G_VTX from a runtime segment (skin meshes); 0x32: G_VTX from a vertex resource.
+_GEOMETRY_OPCODES = frozenset({0x01, 0x32, 0x05, 0x06, 0x07})
 _MATRIX_STACK_OPCODES = frozenset({0x36, 0xD8})
 
 # New materials load an RGBA16 texture of this many texels at most (2 KB of
@@ -59,6 +60,9 @@ class Corner:
     # Second bone (Artist Hub engine): (matrix slot, weight 1..255 out of 255, position in
     # that bone's rest space). The vertex is drawn at the mix of both bones' placements.
     blend: Optional[Tuple[int, int, Tuple[int, int, int]]] = None
+    # Skin meshes: the Blender vertex this corner belongs to, so corners of different
+    # vertices never share a record (their positions come from bone weights instead).
+    tag: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -89,6 +93,8 @@ class RebuildResult:
     kept_combiner: bool = False
     # Blended vertices: (vertex record index, slot, weight, position) for blend_resource.
     blends: List[Tuple[int, int, int, Tuple[int, int, int]]] = field(default_factory=list)
+    # The corner each vertex record was written for, in record order.
+    record_corners: List["Corner"] = field(default_factory=list)
 
 
 def material_key(material: dict, uv_mode) -> tuple:
@@ -300,8 +306,12 @@ def rebuild_display_list(
     vertex_header: bytes,
     own_matrix: Optional[int],
     new_textures: Optional[Dict[str, Tuple[int, int]]] = None,
+    vertex_segment: Optional[int] = None,
 ) -> RebuildResult:
     """Return the rebuilt list and its new vertex resource.
+
+    With ``vertex_segment`` the list loads its vertices from that runtime segment (a skin
+    mesh's buffer, which the game fills) instead of from ``vertex_path``.
 
     ``scene_data`` is the parse that contains this list (it supplies each
     original section's material). Raises ``ValueError`` when a triangle's
@@ -353,6 +363,7 @@ def rebuild_display_list(
         )
 
     vertex_records = []
+    record_corners = []
     blends = []
     vertex_hash = crc64(vertex_path)
     output = bytearray(data[:DISPLAY_LIST_OFFSET])
@@ -422,11 +433,19 @@ def rebuild_display_list(
                     vertex_records.append(VERTEX_RECORD.pack(
                         *corner.position, 0, *corner.st, *corner.rgba
                     ))
+                    record_corners.append(corner)
                 count = len(corners)
                 first_slot = slots[corners[0]]
+                load = (count << 12) | ((first_slot + count) << 1)
+                if vertex_segment is not None:
+                    output.extend(struct.pack(
+                        "<II", (0x01 << 24) | load,
+                        (vertex_segment << 24) | (first_record * VERTEX_RECORD.size) | 1,
+                    ))
+                    continue
                 output.extend(struct.pack(
                     "<IIII",
-                    (0x32 << 24) | (count << 12) | ((first_slot + count) << 1),
+                    (0x32 << 24) | load,
                     first_record * VERTEX_RECORD.size,
                     vertex_hash >> 32,
                     vertex_hash & 0xFFFFFFFF,
@@ -497,7 +516,8 @@ def rebuild_display_list(
     )
     assert len(vertices) == VERTEX_DATA_OFFSET + VERTEX_RECORD.size * len(vertex_records)
     return RebuildResult(
-        bytes(output), vertices, len(vertex_records), sections_used, kept_combiner, blends
+        bytes(output), vertices, len(vertex_records), sections_used, kept_combiner, blends,
+        record_corners,
     )
 
 

@@ -44,6 +44,7 @@ from ..core.character_writer import (
 )
 from ..core.bone_helpers import game_parent_indices, helper_bone_map, two_strongest
 from .op_moving_bones import blob_resource, moving_bone_modifications, moving_bone_names
+from .op_export_skin import SkinPartExport
 from ..core.crc64 import crc64
 from ..core.f3d_parser import parse_scene
 from ..core.skeleton_parser import limb_with_translation
@@ -468,15 +469,27 @@ def character_modifications(context, archive, scene, skeleton, collection_name):
         raise ValueError(f"No vertex resource found in {scene} to copy a header from")
 
     new_textures = NewTextures(scene)
+    if any(limb.skin is not None for limb in skeleton.limbs) and moving_bone_names(armature):
+        raise ValueError(
+            "New moving bones aren't supported on skin characters (such as Epona) yet; "
+            "untick \"Moves in the game\" on the new bones"
+        )
     # New moving bones first: it refuses game parts weighted to them.
     moving_changes, moving_report, moving_textures, moving_objects, blends = moving_bone_modifications(
         context, archive, scene, skeleton, armature, collection, pose_matrices, slot_of,
         new_textures, _material_info,
     )
     parts = []
+    skin_parts = []
     ignored = []
     for obj in _collection_objects(collection):
         if obj.type != "MESH":
+            continue
+        if obj.get("ship_skin"):
+            skin_parts.append(SkinPartExport(
+                obj, armature, skeleton, pose_matrices, pose_inverse, bone_index, archive,
+                scene, new_textures, _material_info,
+            ))
             continue
         if "ship_own_limb" not in obj:
             if obj.name not in moving_objects:
@@ -542,6 +555,21 @@ def character_modifications(context, archive, scene, skeleton, collection_name):
             f"{result.vertex_count} vertices"
         )
 
+    for skin_part in skin_parts:
+        if not skin_part.changed():
+            continue
+        skin_changes, skin_result = skin_part.modifications(
+            archive, vertex_header, new_textures.sizes()
+        )
+        modifications.update(skin_changes)
+        used_textures.update(
+            triangle.material[0] for triangle in skin_part.triangles
+            if is_new_material(triangle.material)
+        )
+        report.append(
+            f"{skin_part.display_list.rsplit('/', 1)[-1]} (skin mesh): {len(skin_part.triangles)} "
+            f"triangles, {skin_result.vertex_count} vertices, {skin_part.moved} moved or reweighted"
+        )
     modifications.update(moving_changes)
     report.extend(moving_report)
     if blends:

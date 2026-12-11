@@ -107,7 +107,7 @@ scripts). A project is the saved .blend's folder with `textures/`, `images/` and
 ### Scan (`core/asset_catalog.py`, `operators/op_scan_o2r.py`)
 
 Reads each resource's header tag (about 1.5 s for the full archive). Produces records of kind `scene`, `room`,
-`character` (one per skeleton; skin/curve-limb skeletons are marked unsupported), `object` (static parts; objects
+`character` (one per skeleton; curve skeletons are marked unsupported), `object` (static parts; objects
 with any skeleton are listed only as characters, because a static import piles their limbs at the origin) and
 `mesh` (single uncalled display lists). Room numbers are decimal (`_room_NN`); a hex pattern used to split
 `room_00DL_...` into a fake `room_00D`.
@@ -258,6 +258,28 @@ the array holding the loaded vertices and, for blended ones, lerps the clip-spac
 placement (matrix read from segment 0x0D through `ReadMatrix`, so frame interpolation applies). Lighting and normals
 stay with the first bone. Display lists run after the whole frame is built, so every limb matrix is ready.
 
+### Skin characters (`core/skin.py`, `operators/op_export_skin.py`)
+
+Epona (`object_horse_link_child/gEponaSkel`, skeleton type 0, limb type 3) is the only skin character. A skin limb's
+segment type 11 draws a plain list with the limb's matrix; type 4 is an animated mesh: a buffer of `totalVtxCount`
+vertices the game fills every frame (loaded by the list with G_VTX `0x01` from segment 8), described by
+modifications. Each modification is one position shared by several buffer records (index, s, t, normal, alpha):
+`sum(weight / 100 * limbMatrix @ offset)` over its transforms (limb, offset, weight %; a single transform counts
+fully); normals turn with the limb of `transforms[main]`. Limb matrices are built like SkelAnime's (ZYX + joint
+position). Import (`parse_skin_limb`, `f3d_parser` `segment_vertices`) places each vertex at the weighted mix of the
+posed bones and gives it real multi-bone vertex groups. Export (`SkinPartExport`) writes one modification per Blender
+vertex (whole-percent weights, offsets in each bone's rest space), keeps unmoved and unreweighted vertices' original
+data (an untouched Epona writes nothing), rebuilds the list with segment-8 loads (`rebuild_display_list(...,
+vertex_segment=8)`) and rewrites the limb resource (`skin_limb_resource`). New moving bones are refused on skin
+skeletons (the skin draw path isn't hooked).
+
+Engine (smooth skin): stock 2S2H interpolates limb matrices at high frame rates, but skin vertices are computed on
+the CPU once per game frame, so the body steps at 20 Hz. The Artist Hub engine registers each skin buffer's weights
+with libultraship (`ExtraBones_RegisterSkin` → `Fast::RegisterSkinVertices`), writes each limb's model matrix as an
+interpolated `Mtx` table at segment 0x0D, and flags the buffer's vertices (`flag = 0x5348`). `GfxSpVertex` places a
+flagged vertex at `sum(w * pos * M_limb * P) + (1 - sum(w)) * origin`, matching the game's formula (three of Epona's
+positions sum to 99 or 101 %).
+
 ### Collision export (`core/col_codec.py`)
 
 Recomputes normals, distances and bounds, deduplicates vertices, keeps flags and the surface/camera/water tail
@@ -267,8 +289,9 @@ byte-for-byte, and gives untyped faces the type of the nearest original face of 
 
 | Area | Status |
 |---|---|
-| Unit tests | 48 passing. |
+| Unit tests | 50 passing. |
 | New moving bones | In the game: Human Link's tail (resting pose, smooth idle/walk/run blends), Bomber kid and Business Scrub tails (flexible skeletons), Mad Scrub snout horn (rigid skeleton). Blender: new-bone poses rebuilt from the exported values match within 0.009 BU. |
+| Epona | In the game: bigger head exported (body skin mesh), smooth at high frame rates with the Artist Hub engine. Untouched export writes nothing; exported positions read back within 0.006 BU. |
 | Blended vertices | In the game: Human Link's tail blended waist → tail bones, and his elbows (game parts) blended with the upper arms. |
 | Catalog scan of the full base archive | 101 scenes, 298 rooms, 214 characters, 278 objects, 7,358 meshes. |
 | UV round trip | All textured vertex uses exact. |
@@ -297,6 +320,7 @@ byte-for-byte, and gives untyped faces the type of the nearest original face of 
    vertex attributes in total); the interpreter asks `GfxRenderingAPI::ShaderUsesNormals(prg)`. There is no Vulkan
    renderer in 2S2H.
 2. **Optional visual effects in the engine** (bloom, AO, grading, cel shading; per-effect toggles).
-3. Skin/curve-limb skeletons, Master Quest scenes, collision water boxes and camera data.
+3. Curve skeletons and new moving bones on skin characters; collision water boxes and camera data. (Majora's Mask has
+   no Master Quest scenes; the archive only has `scenes/nonmq`.)
 4. `tests/legacy/` harnesses still expect the sandbox paths they were written in (`/tmp/wb`, `/mnt/user-data/outputs`)
    and need adapting before they run.
