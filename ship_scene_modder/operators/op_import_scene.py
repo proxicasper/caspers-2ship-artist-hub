@@ -1309,6 +1309,7 @@ class SHIP_SCENEMODDER_OT_import_scene(Operator):
                         scene,
                         resource_folder=resource_folder,
                         display_lists=target_display_lists or None,
+                        merge_identical_roots=True,
                     )
                     yield 0.4, f"Decoding {len(scene_data['materials'])} materials"
                     decoded_textures = _decode_scene_textures(

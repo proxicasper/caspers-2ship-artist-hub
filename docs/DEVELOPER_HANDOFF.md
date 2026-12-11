@@ -109,7 +109,15 @@ scripts). A project is the saved .blend's folder with `textures/`, `images/` and
 Reads each resource's header tag (about 1.5 s for the full archive). Produces records of kind `scene`, `room`,
 `character` (one per skeleton; skin/curve-limb skeletons are marked unsupported), `object` (static parts; objects
 with any skeleton are listed only as characters, because a static import piles their limbs at the origin) and
-`mesh` (single uncalled display lists).
+`mesh` (single uncalled display lists). Room numbers are decimal (`_room_NN`); a hex pattern used to split
+`room_00DL_...` into a fake `room_00D`.
+
+Scenes, rooms, static objects and meshes export through the same scene writer: the export re-parses exactly what was
+imported (folder and root lists). Static parses pass `merge_identical_roots=True`, so byte-identical root copies
+(alternate room setups) are walked once and the writer copies the edited list to each `twin_lists` entry. For a
+partial parse (room or mesh) new triangles only go into lists that draw parsed faces, and a list that already draws
+a triangle's original vertices wins over a nearer one (objects such as West Clock Town keep separate day and night
+vertex copies at the same positions).
 
 ### Parse (`core/f3d_parser.py`)
 
@@ -210,8 +218,8 @@ byte-for-byte, and gives untyped faces the type of the nearest original face of 
 
 | Area | Status |
 |---|---|
-| Unit tests | 37 passing. |
-| Catalog scan of the full base archive | 101 scenes, 348 rooms, 214 characters, 452 objects, 7,358 meshes. |
+| Unit tests | 41 passing. |
+| Catalog scan of the full base archive | 101 scenes, 298 rooms, 214 characters, 278 objects, 7,358 meshes. |
 | UV round trip | All textured vertex uses exact. |
 | Character writer | All 181 display lists of the five Link objects rebuild and re-parse to identical triangles. |
 | Character round trip in Blender | Importing and exporting all five Link forms unedited writes nothing. |
@@ -221,6 +229,7 @@ byte-for-byte, and gives untyped faces the type of the nearest original face of 
 | Normal maps in the game | Exaggerated `_nrm` maps on 15 Human Link textures render as lit bumps with the patched OpenGL engine. DirectX 11 and Metal: C++ compiles on CI; shaders not yet run (they compile at runtime). |
 | New materials in the game | A new checker image on Human Link's tunic renders untinted; parts drawn afterwards are unaffected. |
 | New materials on scenes | Blender: new images on 94 lit faces of `Z2_CLOCKTOWER` and 1,080 pre-lit faces of `Z2_YOUSEI_IZUMI` export and re-parse with no missing faces and no parser problems. Verified in the game: both render with the correct shading and the surrounding geometry is unaffected. |
+| New materials on rooms and objects | `Z2_CLOCKTOWER` room 0 and `object_market_obj` (West Clock Town): checker on the clock tower base and the bank frames shows in the game by day and by night; no other room's lists are written. |
 | Animation preview | Link idle/run/sword animations pose correctly (renders); NPC normal animations load (Armos, chest-shop owner). 210 of 214 skeletons parse; 504 sampled NPC animations decode. |
 | Collision round trip | `Z2_CLOCKTOWER` collision parses and serialises byte-identically. |
 | Scene edits in the game | Earlier script-based write-backs verified; the extension's scene export path is not yet verified in the game. |
@@ -228,8 +237,7 @@ byte-for-byte, and gives untyped faces the type of the nearest original face of 
 
 ## Known gaps and next steps
 
-1. **Brand-new materials on single rooms and static objects** (characters and full scenes are done; rooms and objects
-   cannot be exported at all yet), and normal maps for new materials.
+1. **Normal maps for new materials.**
 2. **Normal maps on DirectX 11 and Metal need testing on Windows and macOS.** Each shader program decides whether
    it takes the extra vertex data (`CCFeaturesUseNormals`: default shader, at least one colour input, and at most 16
    vertex attributes in total); the interpreter asks `GfxRenderingAPI::ShaderUsesNormals(prg)`. There is no Vulkan

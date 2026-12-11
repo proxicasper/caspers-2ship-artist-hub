@@ -24,11 +24,12 @@ team. The Legend of Zelda and Majora's Mask are trademarks of Nintendo.*
   and single meshes. Characters (anything with a skeleton) are detected automatically.
 - **Import with correct textures.** Textures, palettes, clamped/mirrored/repeating texture edges and the eye and
   mouth textures that change at runtime all come in the way the game draws them.
-- **Edit scenes and write them back.** Move, add or delete geometry in a scene and export it. Collision (where Link
-  can walk) is imported as its own colour-coded collection and exported separately.
+- **Edit scenes and write them back.** Move, add or delete geometry in a whole scene, a single room, a static object
+  or a single mesh and export it. Collision (where Link can walk) comes with a whole scene, as its own colour-coded
+  collection, and is exported separately.
 - **Edit characters and write them back.** Reshape a character's mesh, change its UVs and vertex colours, and export
   it as a custom model. Animations keep working.
-- **Brand-new materials.** Put your own images on characters and scenes.
+- **Brand-new materials.** Put your own images on characters, scenes, rooms and objects.
 - **Swappable parts.** Hands holding items, sheathed swords, shields and similar parts are imported as hidden
   objects on the bone they attach to. Show them to check how your edits look with them.
 - **Expression preview.** Faces whose eyes or mouth change in the game get an *Expression Preview* dropdown in the
@@ -180,12 +181,12 @@ Things to know before you paint:
 - **Shiny surfaces ignore UVs.** A few reflective surfaces (some metal and shields) get their texture coordinates from
   the camera every frame, so their UVs have no effect in the game.
 
-### Brand-new materials (characters and scenes)
+### Brand-new materials
 
-You can give faces a completely new image, not just repaint an existing one. This works on characters and on scenes
-imported with **Import Scene + Collision** (not yet on single rooms or static objects).
+You can give faces a completely new image, not just repaint an existing one. This works on characters, whole scenes,
+single rooms, static objects and single meshes.
 
-1. Select a character part or the scene mesh and click **New Image Material** in the **Textures** box. Pick a PNG;
+1. Select a character part or the imported mesh and click **New Image Material** in the **Textures** box. Pick a PNG;
    it's copied into the project's `images/` folder.
 2. In Edit Mode the new material goes straight onto the selected faces. Otherwise, select faces later and click
    **Assign** in Blender's Material panel.
@@ -204,7 +205,11 @@ Good to know:
   (Woodfall Temple, Snowhead Temple, Great Bay Coast, fairy fountains, ...), from shading baked into vertex colours.
   New-image faces keep the shading of the faces they replace; brand-new geometry borrows it from the nearest original
   vertex. Blender's preview shows the plain image without that shading, so expect it a little darker in the game.
-- New materials can't have normal maps yet, and they don't work on single rooms or static objects yet.
+- **Day and night copies:** some objects (the West Clock Town buildings, for example) have a separate night version
+  stacked exactly on top of the day version, so every face is there twice. Change both copies, or the edit only
+  shows at one time of day. Rooms that the game keeps several identical versions of (for different days or
+  cutscenes) are imported once, and your edits go to every version.
+- New materials can't have normal maps yet.
 
 ### Previewing animations
 
@@ -236,8 +241,7 @@ differently from Blender. Editing animations and exporting them to the game is o
 
 What's planned is in the [roadmap](ROADMAP.md).
 
-- Brand-new materials on single rooms and static objects (characters and full scenes work), and normal maps on new
-  materials.
+- Normal maps on brand-new materials.
 - Changing a character's skeleton (adding, removing or moving bones), and editing animations.
 - Characters built from "skin" or "curve" limbs (3 of 214 skeletons, including Epona); they're marked unsupported in
   the list.

@@ -89,12 +89,17 @@ def parse_scene(
     *,
     resource_folder: str = "scenes/nonmq",
     display_lists: Optional[Iterable[str]] = None,
+    merge_identical_roots: bool = False,
 ) -> Dict[str, Any]:
     """Parse a scene or object resource group and retain source command offsets.
 
     The archive may be an ``O2RArchive`` or a mapping of resource paths to bytes.
     ``resource_folder`` selects ``scenes/nonmq`` or ``objects``; ``display_lists``
     optionally limits parsing to selected root lists.
+
+    With ``merge_identical_roots``, root lists that are byte-for-byte copies of an earlier
+    root (alternate room setups, an object's day and night lists) are not walked again;
+    ``twin_lists`` maps each walked root to its copies so a writer can keep them in step.
     """
     prefix = f"{resource_folder}/{scene}/"
     selected_display_lists = (
@@ -202,6 +207,19 @@ def parse_scene(
         if unknown:
             raise ValueError(f"Display lists are outside {prefix!r}: {unknown[:3]}")
         roots = selected
+
+    twin_lists: Dict[str, list] = {}
+    if merge_identical_roots:
+        first_root_by_payload: Dict[bytes, str] = {}
+        kept_roots = []
+        for root in roots:
+            payload = display_data[root][0x40:]
+            if payload in first_root_by_payload:
+                twin_lists.setdefault(first_root_by_payload[payload], []).append(root)
+            else:
+                first_root_by_payload[payload] = root
+                kept_roots.append(root)
+        roots = kept_roots
 
     texture_state: Dict[str, Any] = {"texture": None, "palette": None, "segment": None}
     segment_defaults: Dict[int, Optional[str]] = {}
@@ -478,6 +496,11 @@ def parse_scene(
     )
     return {
         "scene": scene,
+        "resource_folder": resource_folder,
+        # True when only some root lists were parsed (a room or a single mesh).
+        "partial": selected_display_lists is not None,
+        # Walked root -> byte-identical copies that were not walked (merge_identical_roots).
+        "twin_lists": twin_lists,
         "vertex_files": vertex_files,
         "vertices": flat_vertices,
         "faces": faces,

@@ -216,6 +216,7 @@ def write_back_scene(
     uv_tolerance: float = UV_TOLERANCE,
     output_path: Optional[str | Path] = None,
     new_materials: Optional[Mapping[str, Tuple[str, int, int]]] = None,
+    resource_folder: Optional[str] = None,
 ) -> WriteBackResult:
     """Patch original geometry or rebuild it from mesh data without importing ``bpy``.
 
@@ -223,6 +224,10 @@ def write_back_scene(
     ``(texture resource path, width, height)`` of the power-of-two texture it loads.
     Faces using one are drawn at the end of the nearest display list that loads its own
     textures, after which that list's texture, combiner and G_TEXTURE state are restored.
+
+    ``resource_folder`` is ``scenes/nonmq`` or ``objects`` (default: the parse result's).
+    When the parse covered only some root lists (a room or a single mesh), new triangles
+    are only placed in lists that draw parsed faces, never in another room's lists.
     """
     new_materials = dict(new_materials or {})
     for key in ("vertices", "faces", "materials", "vertex_files", "face_src", "root_final"):
@@ -236,7 +241,9 @@ def write_back_scene(
     scene = scene or scene_data.get("scene")
     if not scene:
         raise ValueError("scene name is required")
-    prefix = f"scenes/nonmq/{scene}/"
+    resource_folder = resource_folder or scene_data.get("resource_folder") or "scenes/nonmq"
+    partial = bool(scene_data.get("partial"))
+    prefix = f"{resource_folder}/{scene}/"
     names = list(_archive_names(archive))
     by_hash = {crc64(name): name for name in names}
     vertices0 = scene_data["vertices"]
@@ -257,7 +264,15 @@ def write_back_scene(
     direct_palette_indices = {}
     plain_end = {}
     for name in names:
-        if not name.startswith(prefix) or "DL_" not in name:
+        basename = name.rsplit("/", 1)[-1]
+        if (
+            not name.startswith(prefix)
+            or name.endswith("Mtx_000000")
+            or not (
+                "DL_" in basename
+                or (resource_folder == "objects" and basename.endswith("DL"))
+            )
+        ):
             continue
         data = _read_entry(archive, name)
         if data is None or len(data) < 0x48:
@@ -274,10 +289,12 @@ def write_back_scene(
                 word2, word3 = struct.unpack_from("<II", data, pos + 8)
                 target = by_hash.get((word2 << 32) | word3)
                 if opcode == 0x20 and target:
-                    if "TLUT_" in target:
-                        palette = target.rsplit("/", 1)[-1]
-                    elif "Tex_" in target:
-                        texture = target.rsplit("/", 1)[-1]
+                    # Scene names use Tex_/TLUT_; object names mostly end in Tex/TLUT.
+                    target_base = target.rsplit("/", 1)[-1]
+                    if "tlut" in target_base.lower():
+                        palette = target_base
+                    else:
+                        texture = target_base
                 pos += 16
             else:
                 if opcode == 0xDF:
@@ -514,20 +531,28 @@ def write_back_scene(
             ]
         return candidate_cache[mat_index]
 
-    def closest_display_list(display_lists, center):
+    def closest_display_list(display_lists, center, source_indices=()):
+        """The nearest of ``display_lists`` to ``center``. A list that already draws the
+        triangle's original vertices (``source_indices``) wins over a merely nearer one:
+        objects such as West Clock Town keep separate day and night vertex copies at the
+        same positions, and each copy's faces must stay in its own list."""
         best, best_key = None, None
         for display_list in display_lists:
             points = display_points.get(display_list)
+            if not points and partial:
+                continue
             if points:
+                drawn = seen_points[display_list]
                 key = (
                     0,
+                    -sum(index in drawn for index in source_indices),
                     min(
                         sum((vertices0[index][axis] - center[axis]) ** 2 for axis in range(3))
                         for index in points
                     ),
                 )
             else:
-                key = (1, 0)
+                key = (1, 0, 0)
             if best_key is None or key < best_key:
                 best, best_key = display_list, key
         return best
@@ -587,12 +612,12 @@ def write_back_scene(
         block_cache[cache_key] = data[commands[start][0]:end_offset]
         return block_cache[cache_key]
 
-    def switch_display_list(mat_index, center):
+    def switch_display_list(mat_index, center, source_indices=()):
         options = [
             display_list for display_list in material_display_lists.get(mat_index, ())
             if plain_end.get(display_list) and texture_switch_block(display_list, mat_index) is not None
         ]
-        return closest_display_list(options, center)
+        return closest_display_list(options, center, source_indices)
 
     def nearest_color(display_list, game_position):
         indices = display_points.get(display_list)
@@ -669,11 +694,14 @@ def write_back_scene(
             placement_lost += 1
             continue
         center = tuple(sum(position[axis] for position in game_positions) / 3.0 for axis in range(3))
+        source_indices = {
+            obj["orig_indices"][index] for index in polygon.vertices if not obj["new"][index]
+        }
         switched = False
         if new_material is not None:
             texture_path, texture_width, texture_height = new_material
             uv_mode = new_material_mode(texture_width, texture_height)
-            display_list = closest_display_list(new_material_lists(), center)
+            display_list = closest_display_list(new_material_lists(), center, source_indices)
             if display_list is None:
                 skipped["no display list loads its own textures for a new material"] += 1
                 placement_lost += 1
@@ -682,9 +710,9 @@ def write_back_scene(
             mat = materials[mat_index]
             texture_width, texture_height = mat["w"], mat["h"]
             uv_mode = _uv_mode(mesh, polygon, uv_modes)
-            display_list = closest_display_list(candidates(mat_index), center)
+            display_list = closest_display_list(candidates(mat_index), center, source_indices)
             if display_list is None:
-                display_list = switch_display_list(mat_index, center)
+                display_list = switch_display_list(mat_index, center, source_indices)
                 switched = display_list is not None
             if display_list is None:
                 skipped[f"no display list ends with this texture: {mat['texture']}"] += 1
@@ -852,6 +880,19 @@ def write_back_scene(
             output = output[:-8] + appends[display_list] + output[-8:]
         modifications[display_list] = bytes(output)
 
+    # Byte-identical copies of an edited root list (alternate room setups, day/night
+    # object lists) get the same edit, so every version of the room shows it.
+    twin_count = 0
+    for display_list, twins in (scene_data.get("twin_lists") or {}).items():
+        if display_list not in modifications:
+            continue
+        for twin in twins:
+            original_twin = _read_entry(archive, twin)
+            if original_twin is None:
+                raise ValueError(f"Missing display list copy: {twin}")
+            modifications[twin] = original_twin[:0x40] + modifications[display_list][0x40:]
+            twin_count += 1
+
     holes = placement_lost > 0.05 * max(1, len(deleted)) and bool(deleted)
     stats = {
         "vertices_moved": sum("pos" in patch for patch in patches.values()),
@@ -870,6 +911,7 @@ def write_back_scene(
         "conflicts": conflicts,
         "out_of_range": out_of_range,
         "holes": int(holes),
+        "identical_copies_updated": twin_count,
     }
     result_lines = [
         f"write-back on {scene}",
@@ -878,6 +920,8 @@ def write_back_scene(
         f"triangles added: {added_count} ({reused_count} reuse only existing vertices) | "
         f"new vertices: {stats['vertices_added']}",
     ]
+    if twin_count:
+        result_lines.append(f"  also applied to {twin_count} identical copies of edited lists")
     if switched_count:
         result_lines.append(f"  of those, {switched_count} placed with a copied texture switch")
     if new_material_count:

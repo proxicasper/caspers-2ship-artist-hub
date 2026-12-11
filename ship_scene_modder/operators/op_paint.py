@@ -18,6 +18,7 @@ from bpy.types import Operator
 from ..core.o2r import open_o2r
 from ..core.tex_codec import encode_replacement_texture, write_png_rgba
 from ..paths import game_archive, project_folder, project_subfolder
+from ..properties import is_static_import
 from .op_export_character import material_image
 from .op_import_scene import _decode_scene_textures, _new_image, _texture_key
 
@@ -381,7 +382,7 @@ def _character_part(context):
 
 def _new_material_target(context):
     """The active object if new image materials can be exported from it: a character part,
-    or a mesh in an imported full scene's visual collection."""
+    or a mesh in an imported scene, room, static object or single mesh."""
     obj = _character_part(context)
     if obj is not None:
         return obj
@@ -390,8 +391,7 @@ def _new_material_target(context):
     if (
         obj is None
         or obj.type != "MESH"
-        or (settings.asset_kind or "scene") != "scene"
-        or settings.asset_scope != "scenes/nonmq"
+        or not is_static_import(settings)
     ):
         return None
     collection = bpy.data.collections.get(settings.visual_collection_name)
@@ -405,7 +405,7 @@ class SHIP_SCENEMODDER_OT_new_image_material(Operator):
     bl_label = "New Image Material"
     bl_description = (
         "Make a new material from an image and add it to the active character part or "
-        "scene mesh. In Edit Mode it is assigned to the selected faces. The image is copied "
+        "scene, room or object mesh. In Edit Mode it is assigned to the selected faces. The image is copied "
         "into the project's images folder"
     )
     bl_options = {"REGISTER", "UNDO"}

@@ -8,7 +8,7 @@ from typing import Dict, List
 from .character_parts import root_display_lists
 
 
-_ROOM_PATTERN = re.compile(r"_room_([0-9A-Fa-f]+)")
+_ROOM_PATTERN = re.compile(r"_room_([0-9]+)")
 _CATALOG_PATH = None
 _CATALOG_SIGNATURE = None
 _CATALOG_RECORDS = []

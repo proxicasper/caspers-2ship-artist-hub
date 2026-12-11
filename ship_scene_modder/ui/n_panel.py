@@ -13,6 +13,7 @@ from ..operators.op_import_scene import import_progress
 from ..operators.op_paint import normal_map_material
 from ..operators.op_animation import character_armature
 from ..paths import mods_folder, output_archive, preferences, project_folder
+from ..properties import is_full_scene, is_static_import
 
 
 def _draw_labeled_property(layout, settings, property_name: str, label: str):
@@ -181,10 +182,7 @@ class VIEW3D_PT_ship_scene_modder(Panel):
             row = paint.row(align=True)
             row.operator("ship_scene_modder.reload_paint_textures", icon="FILE_REFRESH")
             row.operator("ship_scene_modder.open_textures_folder", text="", icon="FILE_FOLDER")
-            if settings.asset_kind == "character" or (
-                (settings.asset_kind or "scene") == "scene"
-                and settings.asset_scope == "scenes/nonmq"
-            ):
+            if settings.asset_kind == "character" or is_static_import(settings):
                 paint.operator(
                     "ship_scene_modder.new_image_material", icon="MATERIAL"
                 )
@@ -229,10 +227,8 @@ class VIEW3D_PT_ship_scene_modder(Panel):
                     exports, context, "Create a project or choose an output file to export."
                 )
         exports.prop(settings, "install_to_mods")
-        full_scene = (
-            (settings.asset_kind or "scene") == "scene"
-            and settings.asset_scope == "scenes/nonmq"
-        )
+        full_scene = is_full_scene(settings)
+        static = is_static_import(settings)
         character = settings.asset_kind == "character"
         if character:
             _draw_wrapped_text(
@@ -242,9 +238,13 @@ class VIEW3D_PT_ship_scene_modder(Panel):
                 "edit the mesh, not the bones.",
             )
         elif not full_scene:
-            _draw_wrapped_text(exports, context, "Visual/collision write-back requires a full scene.")
+            _draw_wrapped_text(
+                exports,
+                context,
+                "Exports this part's visual edits. Collision is only exported with a full scene.",
+            )
         visual_row = exports.row()
-        visual_row.enabled = full_scene or character
+        visual_row.enabled = static or character
         visual_row.prop(settings, "export_visual")
         collision_row = exports.row()
         collision_row.enabled = full_scene

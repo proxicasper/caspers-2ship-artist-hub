@@ -16,6 +16,16 @@ from bpy.types import AddonPreferences, PropertyGroup
 from .paths import PACKAGE
 
 
+def is_full_scene(settings):
+    """True when the selected asset is a whole scene (visual + collision)."""
+    return (settings.asset_kind or "scene") == "scene" and settings.asset_scope == "scenes/nonmq"
+
+
+def is_static_import(settings):
+    """True for a scene, room, static object or single mesh (anything but a character)."""
+    return (settings.asset_kind or "scene") in ("scene", "room", "object", "mesh")
+
+
 def apply_asset_selection(settings, _context=None):
     if not 0 <= settings.asset_active_index < len(settings.asset_items):
         return

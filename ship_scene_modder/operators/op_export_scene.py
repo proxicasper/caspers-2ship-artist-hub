@@ -1,5 +1,6 @@
 """Export visual meshes, collision, and paired RGBA32 normal maps."""
 
+import json
 import math
 import re
 import shutil
@@ -19,6 +20,7 @@ from ..core.f3d_parser import parse_scene
 from ..core.f3d_writer import MeshInput, MeshPolygon, MeshVertex, write_back_scene
 from ..core.o2r import open_o2r
 from ..paths import PROTECTED_ARCHIVES, game_archive, mods_folder
+from ..properties import is_full_scene, is_static_import
 from ..paths import output_archive as chosen_output_archive
 from ..core.skeleton_parser import parse_object_skeleton
 from .op_export_character import NewTextures, character_modifications, material_image
@@ -91,13 +93,13 @@ def _visual_mesh_inputs(context, scene_data, scene, collection_name=None):
     return result
 
 
-def _new_scene_materials(context, scene, collection_name=None):
-    """Brand-new image materials in a scene's visual collection.
+def _new_scene_materials(context, scene, collection_name=None, resource_folder="scenes/nonmq"):
+    """Brand-new image materials in a scene, room or object's visual collection.
 
     Returns ``(NewTextures, {material name: (texture path, width, height)})``. Game
     materials (they carry ``ship_texture_path``) and materials without an image are left out.
     """
-    textures = NewTextures(scene, folder=f"scenes/nonmq/{scene}")
+    textures = NewTextures(scene, folder=f"{resource_folder}/{scene}")
     mapping = {}
     for obj in _collection_meshes(context, collection_name or f"{scene}_Visual"):
         for material in obj.data.materials:
@@ -299,13 +301,12 @@ class SHIP_SCENEMODDER_OT_export_scene(Operator):
     def execute(self, context):
         settings = context.scene.ship_scene_modder
         scene = settings.scene_name.strip()
-        full_scene = (
-            (settings.asset_kind or "scene") == "scene"
-            and settings.asset_scope == "scenes/nonmq"
-        )
+        full_scene = is_full_scene(settings)
         character = settings.asset_kind == "character"
         export_character = settings.export_visual and character
-        export_visual = settings.export_visual and full_scene
+        # Scenes, single rooms, static objects and single meshes share the scene writer.
+        export_visual = settings.export_visual and is_static_import(settings)
+        resource_folder = settings.asset_scope or "scenes/nonmq"
         export_collision = settings.export_collision and full_scene
         visual_collection_name = settings.visual_collection_name or f"{scene}_Visual"
         base_path = game_archive(context)
@@ -353,12 +354,24 @@ class SHIP_SCENEMODDER_OT_export_scene(Operator):
                     )
                     modifications.update(character_changes)
                 if export_visual:
-                    scene_data = parse_scene(archive, scene)
+                    # Parse exactly what was imported, so the vertex indices match.
+                    target_display_lists = None
+                    if not full_scene:
+                        target_display_lists = json.loads(
+                            settings.target_display_lists or "[]"
+                        ) or None
+                    scene_data = parse_scene(
+                        archive,
+                        scene,
+                        resource_folder=resource_folder,
+                        display_lists=target_display_lists,
+                        merge_identical_roots=True,
+                    )
                     mesh_inputs = _visual_mesh_inputs(
                         context, scene_data, scene, visual_collection_name
                     )
                     new_textures, new_materials = _new_scene_materials(
-                        context, scene, visual_collection_name
+                        context, scene, visual_collection_name, resource_folder
                     )
                     visual_result = write_back_scene(
                         archive,
@@ -381,7 +394,7 @@ class SHIP_SCENEMODDER_OT_export_scene(Operator):
                         )
                     report_lines.extend(
                         line for line in visual_result.lines
-                        if line.startswith(("WARNING", "skipped", "  of those"))
+                        if line.startswith(("WARNING", "skipped", "  of those", "  also applied"))
                     )
 
                 if export_collision:

@@ -71,8 +71,9 @@ def _vertex_record(index, point):
 
 
 def _texture_file(texture_type, width, height):
+    # Tagged like real archive textures, so suffix-named (object) textures resolve too.
     return (
-        bytes(0x40)
+        bytes(4) + b"XETO" + bytes(0x38)
         + struct.pack("<IIII", texture_type, width, height, width * height * 2)
         + bytes(0x10)
         + bytes(width * height * 2)
@@ -127,14 +128,24 @@ def _skeleton_fixture(limb_type=2):
     }
 
 
-def _make_display_list_fixture():
-    scene = "Z2_TEST"
-    prefix = f"scenes/nonmq/{scene}/"
-    vertex_name = prefix + "Z2_TEST_room_00Vtx_000000"
-    texture1 = prefix + "Z2_TEST_room_00Tex_000010"
-    texture2 = prefix + "Z2_TEST_room_00Tex_000020"
-    root_name = prefix + "Z2_TEST_room_00DL_000100"
-    sub_name = prefix + "Z2_TEST_room_00DL_000200"
+def _make_display_list_fixture(object_names=False):
+    if object_names:
+        # Object folders mostly name resources by suffix (gFooDL, gFooTex) instead of DL_/Tex_.
+        scene = "object_test"
+        prefix = f"objects/{scene}/"
+        vertex_name = prefix + "object_testVtx_000000"
+        texture1 = prefix + "gTestFloorTex"
+        texture2 = prefix + "gTestWallTex"
+        root_name = prefix + "gTestBuildingDL"
+        sub_name = prefix + "gTestWallDL"
+    else:
+        scene = "Z2_TEST"
+        prefix = f"scenes/nonmq/{scene}/"
+        vertex_name = prefix + "Z2_TEST_room_00Vtx_000000"
+        texture1 = prefix + "Z2_TEST_room_00Tex_000010"
+        texture2 = prefix + "Z2_TEST_room_00Tex_000020"
+        root_name = prefix + "Z2_TEST_room_00DL_000100"
+        sub_name = prefix + "Z2_TEST_room_00DL_000200"
     vertices = [
         (0, 0, 0), (100, 0, 0), (0, 0, 100), (100, 0, 100), (0, 0, 200),
         (100, 0, 200), (300, 0, 0), (400, 0, 0), (300, 0, 100),
@@ -1303,6 +1314,184 @@ class ReferencePipelineTests(unittest.TestCase):
         moved = write_back_scene(self.archive, self.parsed,
                                  [dc_replace(original, polygons=polygons)], dry_run=True)
         self.assertEqual(moved.stats["triangles_deleted"], 1)
+
+    def _add_new_triangle(self, parsed, material_index, new_material=None, offset=(0.5, 0.5)):
+        from dataclasses import replace as dc_replace
+
+        original = _original_mesh(parsed)
+        x, z = offset
+        vertices = list(original.vertices) + [
+            MeshVertex((x, 0.0, z), -1), MeshVertex((x + 0.1, 0.0, z), -1),
+            MeshVertex((x, 0.0, z + 0.1), -1),
+        ]
+        first = len(original.vertices)
+        materials = original.materials
+        if new_material is not None:
+            material_index = len(materials)
+            materials = materials + (new_material,)
+        polygons = list(original.polygons) + [
+            MeshPolygon((first, first + 1, first + 2), material_index,
+                        ((0.0, 0.0), (1.0, 0.0), (0.0, 1.0)))
+        ]
+        return dc_replace(original, vertices=vertices, polygons=polygons, materials=materials)
+
+    def test_object_writer_handles_suffix_names_and_new_images(self):
+        from ship_scene_modder.core.tex_codec import encode_new_texture
+
+        scene, archive = _make_display_list_fixture(object_names=True)
+        parsed = parse_scene(archive, scene, resource_folder="objects")
+        self.assertEqual(parsed["resource_folder"], "objects")
+        self.assertEqual(len(parsed["faces"]), len(self.parsed["faces"]))
+        texture_path = f"objects/{scene}/shipTex_0000000000000001"
+        root_material = parsed["faces"][0][3]
+
+        unedited = write_back_scene(archive, parsed, [_original_mesh(parsed)], dry_run=True)
+        self.assertEqual(unedited.modifications, {})
+
+        for mesh, new_materials in (
+            (self._add_new_triangle(parsed, root_material), None),
+            (self._add_new_triangle(parsed, -1, "MyImage"),
+             {"MyImage": (texture_path, 32, 32)}),
+        ):
+            result = write_back_scene(archive, parsed, [mesh], dry_run=False,
+                                      new_materials=new_materials)
+            self.assertFalse(result.blocked)
+            self.assertTrue(result.modifications)
+            self.assertTrue(all(name.startswith(f"objects/{scene}/")
+                                for name in result.modifications))
+            resources = (
+                {texture_path: encode_new_texture(32, 32, 32, 32, bytes(32 * 32 * 4))}
+                if new_materials else {}
+            )
+            reparsed = parse_scene(_merge(_merge(archive, result.modifications), resources),
+                                   scene, resource_folder="objects")
+            live = [face for face in reparsed["faces"] if len(set(face[:3])) == 3]
+            self.assertEqual(len(live), len(parsed["faces"]) + 1)
+
+    def test_room_export_never_places_triangles_in_another_room(self):
+        prefix = f"scenes/nonmq/{self.scene}/"
+        archive = dict(self.archive)
+        root = prefix + "Z2_TEST_room_00DL_000100"
+        other_room = prefix + "Z2_TEST_room_01DL_000300"
+        texture1 = prefix + "Z2_TEST_room_00Tex_000010"
+        texture2 = prefix + "Z2_TEST_room_00Tex_000020"
+        # Room 1's list ends on texture 1, which room 0's lists draw with but never end on.
+        from ship_scene_modder.core.crc64 import crc64
+        sub = bytearray(archive[prefix + "Z2_TEST_room_00DL_000200"])
+        old, new = crc64(texture2), crc64(texture1)
+        sub = bytes(sub).replace(struct.pack("<II", old >> 32, old & 0xFFFFFFFF),
+                                 struct.pack("<II", new >> 32, new & 0xFFFFFFFF))
+        archive[other_room] = sub
+
+        parsed = parse_scene(archive, self.scene, display_lists=(root,))
+        self.assertTrue(parsed["partial"])
+        texture1_material = next(
+            index for index, material in enumerate(parsed["materials"])
+            if material["texture"] == texture1.rsplit("/", 1)[-1]
+        )
+        mesh = self._add_new_triangle(parsed, texture1_material)
+        result = write_back_scene(archive, parsed, [mesh], dry_run=False)
+        self.assertNotIn(other_room, result.modifications)
+        self.assertIn(root, result.modifications)
+
+        # A full-scene parse may still use room 1's list.
+        full = parse_scene(archive, self.scene)
+        self.assertFalse(full["partial"])
+
+    def test_identical_root_copies_are_imported_once_and_edited_together(self):
+        from ship_scene_modder.core.tex_codec import encode_new_texture
+
+        scene, archive = _make_display_list_fixture(object_names=True)
+        prefix = f"objects/{scene}/"
+        day, night = prefix + "gTestBuildingDL", prefix + "gTestBuildingNightDL"
+        archive[night] = archive[day]
+        merged = parse_scene(archive, scene, resource_folder="objects",
+                             merge_identical_roots=True)
+        both = parse_scene(archive, scene, resource_folder="objects")
+        self.assertEqual(merged["twin_lists"], {day: [night]})
+        # The copy's own triangles are no longer imported a second time.
+        root_faces = sum(source[0] == day for source in merged["face_src"])
+        self.assertEqual(len(both["faces"]), len(merged["faces"]) + root_faces)
+
+        texture_path = prefix + "shipTex_0000000000000001"
+        mesh = self._add_new_triangle(merged, -1, "MyImage")
+        # Also give an original face the new image (it is removed from its old material).
+        from dataclasses import replace as dc_replace
+        polygons = list(mesh.polygons)
+        polygons[0] = dc_replace(polygons[0], material_index=len(mesh.materials) - 1,
+                                 loop_uvs=((0.0, 0.0), (1.0, 0.0), (0.0, 1.0)))
+        mesh = dc_replace(mesh, polygons=polygons)
+        result = write_back_scene(archive, merged, [mesh], dry_run=False,
+                                  new_materials={"MyImage": (texture_path, 32, 32)})
+        self.assertEqual(result.stats["identical_copies_updated"], 1)
+        self.assertEqual(result.modifications[night], result.modifications[day])
+
+        resources = {texture_path: encode_new_texture(32, 32, 32, 32, bytes(32 * 32 * 4))}
+        after = parse_scene(_merge(_merge(archive, result.modifications), resources),
+                            scene, resource_folder="objects")
+        new_image = texture_path.rsplit("/", 1)[-1]
+        counts = {
+            root: sum(
+                1 for face, source in zip(after["faces"], after["face_src"])
+                if source[0] == root and len(set(face[:3])) == 3
+                and after["materials"][face[3]]["texture"] == new_image
+            )
+            for root in (day, night)
+        }
+        self.assertEqual(counts[day], 2)
+        self.assertEqual(counts[night], 2)
+
+    def test_day_and_night_vertex_copies_keep_faces_in_their_own_lists(self):
+        from dataclasses import replace as dc_replace
+        from ship_scene_modder.core.crc64 import crc64
+        from ship_scene_modder.core.tex_codec import encode_new_texture
+
+        scene, archive = _make_display_list_fixture(object_names=True)
+        prefix = f"objects/{scene}/"
+        day, night = prefix + "gTestBuildingDL", prefix + "gTestBuildingNightDL"
+        day_vertices = prefix + "object_testVtx_000000"
+        night_vertices = prefix + "object_testVtx_001000"
+        # Like West Clock Town: the night list draws its own vertex copy at the same places.
+        archive[night_vertices] = archive[day_vertices]
+        old, new = crc64(day_vertices), crc64(night_vertices)
+        archive[night] = archive[day].replace(
+            struct.pack("<II", old >> 32, old & 0xFFFFFFFF),
+            struct.pack("<II", new >> 32, new & 0xFFFFFFFF),
+        )
+        parsed = parse_scene(archive, scene, resource_folder="objects",
+                             merge_identical_roots=True)
+        self.assertEqual(parsed["twin_lists"], {})
+        original = _original_mesh(parsed)
+        new_slot = len(original.materials)
+        root_faces = {
+            index for index, source in enumerate(parsed["face_src"])
+            if source[0] in (day, night)
+        }
+        polygons = [
+            dc_replace(polygon, material_index=new_slot,
+                       loop_uvs=((0.0, 0.0), (1.0, 0.0), (0.0, 1.0)))
+            if index in root_faces else polygon
+            for index, polygon in enumerate(original.polygons)
+        ]
+        mesh = dc_replace(original, polygons=polygons,
+                          materials=original.materials + ("MyImage",))
+        texture_path = prefix + "shipTex_0000000000000001"
+        result = write_back_scene(archive, parsed, [mesh], dry_run=False, force=True,
+                                  new_materials={"MyImage": (texture_path, 32, 32)})
+        resources = {texture_path: encode_new_texture(32, 32, 32, 32, bytes(32 * 32 * 4))}
+        after = parse_scene(_merge(_merge(archive, result.modifications), resources),
+                            scene, resource_folder="objects")
+        new_image = texture_path.rsplit("/", 1)[-1]
+        counts = {
+            root: sum(
+                1 for face, source in zip(after["faces"], after["face_src"])
+                if source[0] == root and len(set(face[:3])) == 3
+                and after["materials"][face[3]]["texture"] == new_image
+            )
+            for root in (day, night)
+        }
+        per_root = len(root_faces) // 2
+        self.assertEqual(counts, {day: per_root, night: per_root})
 
     def test_test2_blocks_rebuild_that_would_leave_holes(self):
         values = self.parsed["vertices"]
