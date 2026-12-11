@@ -1,6 +1,6 @@
 schema_version = "1.0.0"
 id = "ship_scene_modder"
-version = "0.1.0"
+version = "0.1.1"
 name = "Casper's 2Ship Artist Hub"
 tagline = "Edit 2Ship2Harkinian scenes, characters and collision"
 maintainer = "proxicasper"
