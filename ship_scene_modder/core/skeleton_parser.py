@@ -236,13 +236,16 @@ def parse_object_skeleton(
         reader.unpack("<BBIIBI")
     )
     if skeleton_type not in (0, 1):
-        raise ValueError(f"Unsupported skeleton type {skeleton_type} in {resource_path}")
+        raise ValueError(
+            f"{object_name} uses a skeleton type the extension can't import yet "
+            f"(type {skeleton_type}, skin/curve limbs, like Epona)"
+        )
     if limb_type not in (LIMB_STANDARD, LIMB_LOD) or table_type not in (
         LIMB_STANDARD, LIMB_LOD
     ):
         raise ValueError(
-            f"Unsupported limb table type {limb_type}/{table_type} in {resource_path}; "
-            "only Standard and LOD limbs are supported"
+            f"{object_name} uses limbs the extension can't import yet "
+            f"(limb type {limb_type}/{table_type}, skin/curve limbs, like Epona)"
         )
     if limb_count > 255 or table_count != limb_count:
         raise ValueError(
