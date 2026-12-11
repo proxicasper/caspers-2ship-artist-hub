@@ -21,12 +21,12 @@ but the order can change. Ideas and help are welcome; see [CONTRIBUTING.md](CONT
 
 ## Next
 
-1. **Animation editing and export.** Edit the game's animations, or make new ones, in Blender and write them back into a
+1. **Brand-new materials on scenes, rooms and static objects**, not only characters.
+2. **Normal maps on every renderer**: DirectX 11 (Windows), Metal (macOS), Vulkan, and any other renderer 2S2H
+   supports, not only OpenGL.
+3. **Animation editing and export.** Edit the game's animations, or make new ones, in Blender and write them back into a
    mod so the game plays the edited versions.
-2. **Brand-new materials on scenes and static objects**, not only characters.
-3. **Normal maps on brand-new materials.**
-4. **Normal maps on every renderer**: DirectX 11 (Windows), Metal (macOS), Vulkan, and any other renderer 2S2H
-   supports, not only OpenGL. Also packaging the normal-map engine changes so they're easy to install.
+4. **Normal maps on brand-new materials.**
 5. **Testing on Windows, macOS and Blender 4.2**, and confirming the scene export path in the game.
 
 ## Later
