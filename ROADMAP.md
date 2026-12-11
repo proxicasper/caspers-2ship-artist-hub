@@ -14,7 +14,7 @@ but the order can change. Ideas and help are welcome; see [CONTRIBUTING.md](CONT
 - Eye and mouth expression preview.
 - Texture painting: export textures as PNGs, paint them in any app (any size), reload, export. Verified in the game.
 - Normal maps for any lit mesh (needs the normal-map engine patch, OpenGL renderer). Verified in the game.
-- Brand-new materials with your own images on characters. Verified in the game.
+- Brand-new materials with your own images on characters and scenes. Verified in the game.
 - Animation preview: play the game's animations on an imported character in Blender.
 - Scene visual and collision export.
 - Project folders, a progress bar while importing, and an export confirmation.
