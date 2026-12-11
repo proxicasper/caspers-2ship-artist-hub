@@ -128,9 +128,11 @@ if you don't want to skip ahead in your playthrough.
 - **The root bone and the hip height stay put.** The root's position comes from each animation, so it can't move.
   Animations also set how high the hips are, so longer legs push the feet into the ground and shorter legs make them
   float.
-- **Each vertex follows one bone.** The game can't blend a vertex between two bones, so the exporter uses each
-  vertex's strongest vertex group. Weighting a vertex to a neighbouring bone (for example a neck vertex to the torso)
-  is fine; that's how the original models join their parts.
+- **A vertex can follow up to two bones.** With the Artist Hub engine, a vertex weighted to several bones is drawn
+  between its two strongest ones, mixed by their weights, like Blender's Armature modifier (for example a soft elbow,
+  or a tail that bends smoothly). Weights beyond the two strongest are ignored. On a standard 2Ship2Harkinian the
+  vertex follows its strongest bone only. Weighting a vertex fully to a neighbouring bone (for example a neck vertex
+  to the torso) works everywhere; that's how the original models join their parts.
 - **Bones without a mesh can't hold vertices.** A few bones (such as the root) draw nothing in the game and have no
   transform the mesh can use. Vertices weighted to them follow their part's own bone instead, and the export tells
   you how many.
@@ -290,7 +292,6 @@ What's planned is in the [roadmap](ROADMAP.md).
 - Removing bones, and adding brand-new animations (you can replace existing ones).
 - Characters built from "skin" or "curve" limbs (3 of 214 skeletons, including Epona); they're marked unsupported in
   the list.
-- Vertices blended between bones (each vertex follows one bone).
 - Parts the game positions with their own built-in placement (such as the shield on Link's back) are shown in an
   approximate spot in Blender. They still export correctly.
 - Collision water boxes and camera data (kept unchanged from the game).

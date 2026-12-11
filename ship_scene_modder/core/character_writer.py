@@ -56,6 +56,9 @@ class Corner:
     st: Tuple[int, int]
     rgba: Tuple[int, int, int, int]
     matrix: Optional[int] = None
+    # Second bone (Artist Hub engine): (matrix slot, weight 1..255 out of 255, position in
+    # that bone's rest space). The vertex is drawn at the mix of both bones' placements.
+    blend: Optional[Tuple[int, int, Tuple[int, int, int]]] = None
 
 
 @dataclass(frozen=True)
@@ -84,6 +87,8 @@ class RebuildResult:
     # True when new materials had to keep the part's own colour mixing (the
     # list never sets one, so it could not be put back afterwards).
     kept_combiner: bool = False
+    # Blended vertices: (vertex record index, slot, weight, position) for blend_resource.
+    blends: List[Tuple[int, int, int, Tuple[int, int, int]]] = field(default_factory=list)
 
 
 def material_key(material: dict, uv_mode) -> tuple:
@@ -348,6 +353,7 @@ def rebuild_display_list(
         )
 
     vertex_records = []
+    blends = []
     vertex_hash = crc64(vertex_path)
     output = bytearray(data[:DISPLAY_LIST_OFFSET])
     output[1] = 1  # IsCustom
@@ -402,6 +408,16 @@ def rebuild_display_list(
                         raise ValueError(
                             f"{display_list.rsplit('/', 1)[-1]}: a vertex position or UV is "
                             "outside the game's 16-bit range"
+                        )
+                    if corner.blend is not None:
+                        blend_slot, blend_weight, blend_position = corner.blend
+                        if not all(-0x8000 <= value <= 0x7FFF for value in blend_position):
+                            raise ValueError(
+                                f"{display_list.rsplit('/', 1)[-1]}: a blended vertex is too "
+                                "far from its second bone"
+                            )
+                        blends.append(
+                            (len(vertex_records), blend_slot, blend_weight, blend_position)
                         )
                     vertex_records.append(VERTEX_RECORD.pack(
                         *corner.position, 0, *corner.st, *corner.rgba
@@ -481,8 +497,27 @@ def rebuild_display_list(
     )
     assert len(vertices) == VERTEX_DATA_OFFSET + VERTEX_RECORD.size * len(vertex_records)
     return RebuildResult(
-        bytes(output), vertices, len(vertex_records), sections_used, kept_combiner
+        bytes(output), vertices, len(vertex_records), sections_used, kept_combiner, blends
     )
+
+
+BLEND_MAGIC = b"XBL1"
+BLEND_RECORD = struct.Struct("<HHBx3h")
+
+
+def blend_data(blends_by_vertex_path: Dict[str, Sequence[tuple]]) -> bytes:
+    """Payload of ``<skeleton>_blend``: the blended vertices of each rewritten vertex resource.
+
+    "XBL1", u32 resource count; per resource: u32-prefixed vertex resource path, u32 entry
+    count, then per entry u16 vertex index, u16 matrix slot of the second bone, u8 weight of
+    the second bone (out of 255), pad, s16 position[3] in that bone's rest space."""
+    data = bytearray(BLEND_MAGIC + struct.pack("<I", len(blends_by_vertex_path)))
+    for path, entries in sorted(blends_by_vertex_path.items()):
+        encoded = path.encode("utf-8")
+        data += struct.pack("<I", len(encoded)) + encoded + struct.pack("<I", len(entries))
+        for index, slot, weight, position in entries:
+            data += BLEND_RECORD.pack(index, slot, weight, *position)
+    return bytes(data)
 
 
 def vertex_resource_path(display_list: str) -> str:

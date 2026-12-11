@@ -41,11 +41,14 @@ from ship_scene_modder.core.character_writer import (
     virtual_texture_size,
     limb_matrix_ref,
     original_triangles,
+    blend_data,
     rebuild_display_list,
     triangles_equal,
     vertex_resource_path,
 )
+from ship_scene_modder.core.bone_helpers import two_strongest
 from ship_scene_modder.core.crc64 import crc64
+from ship_scene_modder.core.f3d_parser import VERTEX_DATA_OFFSET, VERTEX_RECORD
 from ship_scene_modder.core.animation_pose import frame_pose
 from ship_scene_modder.core.skeleton_parser import Skeleton, SkeletonLimb, parse_animation
 from ship_scene_modder.core.character_parts import (
@@ -1174,6 +1177,48 @@ class ReferencePipelineTests(unittest.TestCase):
         self.assertTrue(triangles_equal(again, edited))
         refs = [ref for face_refs in reparsed["face_vertex_matrix_refs"] for ref in face_refs]
         self.assertIn(limb_matrix_ref(9), refs)
+
+    def test_character_writer_lists_blended_vertices(self):
+        blend = (12, 64, (1, -2, 3))
+
+        def edit(triangles):
+            first = triangles[0]
+            corner = first.corners[0]
+            blended = Corner(corner.position, corner.st, corner.rgba, corner.matrix, blend)
+            triangles[0] = Triangle((blended,) + first.corners[1:], first.material,
+                                    first.source_offset)
+            return triangles
+
+        _root, _triangles, _edited, result, reparsed = self._rebuild_root(edit)
+        self.assertEqual(len(result.blends), 1)
+        index, slot, weight, position = result.blends[0]
+        self.assertEqual((slot, weight, position), blend)
+        # The listed record is the blended corner's own vertex.
+        record = VERTEX_RECORD.unpack_from(result.vertices, VERTEX_DATA_OFFSET + index * VERTEX_RECORD.size)
+        self.assertEqual(tuple(record[:3]), _triangles[0].corners[0].position)
+        self.assertEqual(reparsed["diagnostics"]["problems"], {})
+
+        data = blend_data({"objects/obj/shipVtx_1": result.blends})
+        self.assertEqual(data[:4], b"XBL1")
+        count, length = struct.unpack_from("<II", data, 4)
+        self.assertEqual(count, 1)
+        offset = 12 + length
+        (entries,) = struct.unpack_from("<I", data, offset)
+        self.assertEqual(entries, 1)
+        self.assertEqual(
+            struct.unpack_from("<HHBx3h", data, offset + 4), (index, 12, 64, 1, -2, 3)
+        )
+
+    def test_two_strongest_bones(self):
+        self.assertEqual(two_strongest({}), (None, None, 0))
+        self.assertEqual(two_strongest({3: 1.0}), (3, None, 0))
+        self.assertEqual(two_strongest({3: 0.6, 5: 0.4}), (3, 5, 102))
+        # A third bone is dropped; the second's share is of the two kept.
+        self.assertEqual(two_strongest({3: 0.5, 5: 0.25, 7: 0.25}), (3, 5, 85))
+        # Bones without a matrix slot can't be the second bone.
+        self.assertEqual(two_strongest({3: 0.6, 5: 0.3, 7: 0.1}, usable=lambda b: b != 5), (3, 7, 36))
+        # Tiny shares are ignored.
+        self.assertEqual(two_strongest({3: 0.99, 5: 0.01}), (3, None, 0))
 
     def test_character_writer_folds_own_matrix_into_the_implicit_one(self):
         # The fixture's first matrix load is slot 7; as the list's own matrix it

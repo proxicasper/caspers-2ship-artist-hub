@@ -37,12 +37,13 @@ from ..core.character_writer import (
     virtual_texture_size,
     mark_custom,
     original_triangles,
+    blend_data,
     rebuild_display_list,
     triangles_equal,
     vertex_resource_path,
 )
-from ..core.bone_helpers import game_parent_indices, helper_bone_map
-from .op_moving_bones import moving_bone_modifications, moving_bone_names
+from ..core.bone_helpers import game_parent_indices, helper_bone_map, two_strongest
+from .op_moving_bones import blob_resource, moving_bone_modifications, moving_bone_names
 from ..core.crc64 import crc64
 from ..core.f3d_parser import parse_scene
 from ..core.skeleton_parser import limb_with_translation
@@ -269,6 +270,8 @@ class _PartExport:
         self.obj = obj
         self.helpers = set(helpers)
         self.helper_vertices = 0
+        self.blended_vertices = 0
+        self.second_bones = []
         self.new_textures = new_textures
         self.own = int(obj["ship_own_limb"])
         source = obj.get("ship_attach_source", "limb")
@@ -312,12 +315,19 @@ class _PartExport:
                 totals[bone] = totals.get(bone, 0.0) + element.weight
             if any(group_names[e.group] in self.helpers for e in vertex.groups if e.weight > 0.0):
                 self.helper_vertices += 1
-            bone = max(totals, key=totals.get) if totals else self.own
+            bone, second, weight = two_strongest(totals, usable=lambda other: other in slot_of)
+            if bone is None:
+                bone = self.own
             if bone != self.own and bone not in slot_of:
                 # Only limbs that draw a mesh get a matrix slot the list can load.
                 self.weight_fixes += 1
                 bone = self.own
+            if second == bone:
+                second, weight = None, 0
+            if second is not None:
+                self.blended_vertices += 1
             bones.append(bone)
+            self.second_bones.append((second, weight))
         return bones
 
     def _triangles(self, armature, pose_inverse, slot_of, bone_index):
@@ -371,7 +381,12 @@ class _PartExport:
                     normal_to_armature @ mesh.vertices[index].normal
                 )
                 normal = _game_direction(rest_normal).normalized()
-            corners_by_vertex[index] = (position, rgba, matrix, normal, original)
+            blend = None
+            second, weight = self.second_bones[index]
+            if second is not None:
+                # Drawn at the mix of both bones' placements (Artist Hub engine).
+                blend = (slot_of[second], weight, _blender_to_game(pose_inverse[second] @ world))
+            corners_by_vertex[index] = (position, rgba, matrix, normal, original, blend)
             return corners_by_vertex[index]
 
         result = {}
@@ -391,7 +406,7 @@ class _PartExport:
             lit = not key[3]
             corners = []
             for loop_index, vertex_index in zip(triangle.loops, triangle.vertices):
-                position, rgba, matrix, normal, original = vertex_data(vertex_index)
+                position, rgba, matrix, normal, original, blend = vertex_data(vertex_index)
                 if lit and normal is not None:
                     # Lit surfaces keep their normal in the colour bytes.
                     rgba = (
@@ -407,7 +422,7 @@ class _PartExport:
                     st = (original[3], original[4])
                 else:
                     st = (0, 0)
-                corners.append(Corner(position, (int(st[0]), int(st[1])), rgba, matrix))
+                corners.append(Corner(position, (int(st[0]), int(st[1])), rgba, matrix, blend))
             result.setdefault(display_list, []).append(Triangle(
                 tuple(corners), key, offset_attribute.data[polygon.index].value
             ))
@@ -454,7 +469,7 @@ def character_modifications(context, archive, scene, skeleton, collection_name):
 
     new_textures = NewTextures(scene)
     # New moving bones first: it refuses game parts weighted to them.
-    moving_changes, moving_report, moving_textures, moving_objects = moving_bone_modifications(
+    moving_changes, moving_report, moving_textures, moving_objects, blends = moving_bone_modifications(
         context, archive, scene, skeleton, armature, collection, pose_matrices, slot_of,
         new_textures, _material_info,
     )
@@ -520,6 +535,8 @@ def character_modifications(context, archive, scene, skeleton, collection_name):
             kept_combiner.append(display_list.rsplit("/", 1)[-1])
         modifications[display_list] = result.display_list
         modifications[vertex_path] = result.vertices
+        if result.blends:
+            blends[vertex_path] = result.blends
         report.append(
             f"{display_list.rsplit('/', 1)[-1]}: {len(triangles)} triangles, "
             f"{result.vertex_count} vertices"
@@ -527,6 +544,12 @@ def character_modifications(context, archive, scene, skeleton, collection_name):
 
     modifications.update(moving_changes)
     report.extend(moving_report)
+    if blends:
+        modifications[skeleton.resource_path + "_blend"] = blob_resource(blend_data(blends))
+        report.append(
+            f"{sum(len(entries) for entries in blends.values())} vertices blended between two "
+            "bones (needs the Casper's Artist Hub engine; other 2S2H builds use the stronger bone)"
+        )
     used_textures |= moving_textures
     if used_textures:
         modifications.update(new_textures.resources(used_textures))

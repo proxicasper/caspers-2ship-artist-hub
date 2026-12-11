@@ -248,6 +248,16 @@ Exporter: bones with `Bone.ship_moves`; a new bone's frame takes its parent's or
 animated angles away from gimbal lock); new (non-imported) objects become one display list per owning new bone,
 rebuilt from a template part list with every vertex on an explicit 0x0D slot.
 
+Blended vertices: each vertex keeps its two strongest bones (`core/bone_helpers.two_strongest`; the second needs a
+matrix slot and at least a 2% share). The vertex record is written in the first bone's rest space as before; the
+second bone goes in `<skeleton>_blend` ("XBL1": u32 resource count; per vertex resource a u32-prefixed path, u32
+entry count, then `<HHBx3h>` entries: vertex index, second bone's 0x0D slot, weight /255, pad, position in that
+bone's rest space). The engine (`ExtraBones` `LoadBlends`, on skeleton registration) keeps each listed vertex
+resource loaded and registers its address with libultraship (`Fast::RegisterVertexBlends`). `GfxSpVertex` looks up
+the array holding the loaded vertices and, for blended ones, lerps the clip-space position toward the second bone's
+placement (matrix read from segment 0x0D through `ReadMatrix`, so frame interpolation applies). Lighting and normals
+stay with the first bone. Display lists run after the whole frame is built, so every limb matrix is ready.
+
 ### Collision export (`core/col_codec.py`)
 
 Recomputes normals, distances and bounds, deduplicates vertices, keeps flags and the surface/camera/water tail
@@ -257,8 +267,9 @@ byte-for-byte, and gives untyped faces the type of the nearest original face of 
 
 | Area | Status |
 |---|---|
-| Unit tests | 46 passing. |
+| Unit tests | 48 passing. |
 | New moving bones | In the game: Human Link's tail (resting pose, smooth idle/walk/run blends), Bomber kid and Business Scrub tails (flexible skeletons), Mad Scrub snout horn (rigid skeleton). Blender: new-bone poses rebuilt from the exported values match within 0.009 BU. |
+| Blended vertices | In the game: Human Link's tail blended waist → tail bones, and his elbows (game parts) blended with the upper arms. |
 | Catalog scan of the full base archive | 101 scenes, 298 rooms, 214 characters, 278 objects, 7,358 meshes. |
 | UV round trip | All textured vertex uses exact. |
 | Character writer | All 181 display lists of the five Link objects rebuild and re-parse to identical triangles. |

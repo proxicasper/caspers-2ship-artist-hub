@@ -38,4 +38,27 @@ def game_parent_indices(bones_by_name, names: Sequence[str]) -> list:
     return result
 
 
-__all__ = ["game_ancestor", "game_parent_indices", "helper_bone_map"]
+
+
+def two_strongest(totals, usable=lambda bone: True, minimum_share=0.02):
+    """``(bone, second bone or None, second weight out of 255)`` from summed vertex weights.
+
+    The second bone is the strongest other bone ``usable`` accepts (it needs a matrix slot);
+    it is dropped when its share of the two is below ``minimum_share`` or rounds to zero."""
+    ranked = sorted(totals.items(), key=lambda item: -item[1])
+    if not ranked:
+        return None, None, 0
+    first, first_weight = ranked[0]
+    second = next(
+        ((bone, weight) for bone, weight in ranked[1:] if usable(bone) and weight > 0.0), None
+    )
+    if second is None:
+        return first, None, 0
+    share = second[1] / (first_weight + second[1])
+    weight = round(share * 255)
+    if share < minimum_share or weight <= 0:
+        return first, None, 0
+    return first, second[0], weight
+
+
+__all__ = ["game_ancestor", "game_parent_indices", "helper_bone_map", "two_strongest"]

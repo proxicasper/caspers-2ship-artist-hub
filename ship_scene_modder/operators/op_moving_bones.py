@@ -27,7 +27,7 @@ from bpy.types import Operator
 from mathutils import Matrix, Quaternion, Vector
 
 from ..core.animation_writer import matrix_euler, to_binary_angle
-from ..core.bone_helpers import helper_bone_map
+from ..core.bone_helpers import helper_bone_map, two_strongest
 from ..core.character_writer import (
     Corner,
     Triangle,
@@ -239,7 +239,7 @@ def moving_bone_modifications(context, archive, scene, skeleton, armature, colle
     order = armature.get("ship_tpose_euler_order", "XYZ")
     moving = MovingBones(armature, pose_matrices, order)
     if not moving:
-        return {}, [], set(), set()
+        return {}, [], set(), set(), {}
     game_count = len(moving.game_names)
     # Flexible skeletons: one slot per limb that draws; rigid ones: one per limb (the
     # engine's own table). The new bones' slots follow.
@@ -256,6 +256,8 @@ def moving_bone_modifications(context, archive, scene, skeleton, armature, colle
     rest_inverse = [matrix.inverted() for matrix in moving.rest]
     parts = []
     meshes = {}  # new bone name -> [(obj, bones per vertex)]
+    second_bones = {}  # object name -> [(second bone or None, weight out of 255) per vertex]
+    blends = {}
     fallback_vertices = 0
     for obj in collection.all_objects:
         if obj.type != "MESH":
@@ -274,13 +276,18 @@ def moving_bone_modifications(context, archive, scene, skeleton, armature, colle
                         )
             continue
         bones = []
+        seconds = []
         for vertex in obj.data.vertices:
             totals = {}
             for element in vertex.groups:
                 index = groups.get(element.group)
                 if index is not None and element.weight > 0:
                     totals[index] = totals.get(index, 0.0) + element.weight
-            bones.append(max(totals, key=totals.get) if totals else None)
+            first, second, weight = two_strongest(
+                totals, usable=lambda other: slot(other) is not None
+            )
+            bones.append(first)
+            seconds.append((second, weight))
         counts = {}
         for index in bones:
             if index is not None and moving.is_moving(index):
@@ -289,12 +296,15 @@ def moving_bone_modifications(context, archive, scene, skeleton, armature, colle
             continue
         owner = max(counts, key=counts.get)
         resolved = []
-        for index in bones:
+        for position, index in enumerate(bones):
             if index is None or slot(index) is None:
                 # Unweighted, or a game bone that draws no mesh (no matrix slot).
                 fallback_vertices += 1
                 index = owner
+            if seconds[position][0] == index:
+                seconds[position] = (None, 0)
             resolved.append(index)
+        second_bones[obj.name] = seconds
         meshes.setdefault(moving.names[owner - game_count], []).append((obj, resolved))
 
     # Bones that move vertices, whichever bone draws the mesh.
@@ -330,7 +340,8 @@ def moving_bone_modifications(context, archive, scene, skeleton, armature, colle
         triangles = []
         for obj, bones in objects:
             triangles.extend(_object_triangles(
-                obj, bones, armature, rest_inverse, slot, material_info, new_textures, pre_lit
+                obj, bones, armature, rest_inverse, slot, material_info, new_textures, pre_lit,
+                second_bones[obj.name],
             ))
         path = f"objects/{scene}/shipDL_{crc64(f'{skeleton.resource_path}/{bone_name}'):016X}"
         vertex_path = vertex_resource_path(path)
@@ -340,6 +351,8 @@ def moving_bone_modifications(context, archive, scene, skeleton, armature, colle
         )
         modifications[path] = result.display_list
         modifications[vertex_path] = result.vertices
+        if result.blends:
+            blends[vertex_path] = result.blends
         display_lists[bone_name] = path
         report.append(
             f"{', '.join(obj.name for obj, _bones in objects)} ({len(triangles)} triangles) "
@@ -363,11 +376,11 @@ def moving_bone_modifications(context, archive, scene, skeleton, armature, colle
             "mesh's new bone"
         )
     used_objects = {obj.name for objects in meshes.values() for obj, _bones in objects}
-    return modifications, report, used_textures, used_objects
+    return modifications, report, used_textures, used_objects, blends
 
 
 def _object_triangles(obj, bones, armature, rest_inverse, slot, material_info, new_textures,
-                      pre_lit):
+                      pre_lit, seconds=None):
     mesh = obj.data
     mesh.calc_loop_triangles()
     to_armature = armature.matrix_world.inverted() @ obj.matrix_world
@@ -392,7 +405,15 @@ def _object_triangles(obj, bones, armature, rest_inverse, slot, material_info, n
                     max(0, min(255, round(channel * 255)))
                     for channel in colors.data[index].color_srgb
                 )
-            corners[index] = (position, normal, rgba, limb_matrix_ref(slot(bone)))
+            blend = None
+            second, weight = seconds[index] if seconds else (None, 0)
+            if second is not None:
+                other = rest_inverse[second] @ (to_armature @ mesh.vertices[index].co)
+                blend = (slot(second), weight, tuple(
+                    _int16(value / GAME_SCALE, f"A vertex of {obj.name}")
+                    for value in (other.x, other.z, -other.y)
+                ))
+            corners[index] = (position, normal, rgba, limb_matrix_ref(slot(bone)), blend)
         return corners[index]
 
     triangles = []
@@ -407,7 +428,7 @@ def _object_triangles(obj, bones, armature, rest_inverse, slot, material_info, n
         lit = not key[3]
         result = []
         for loop_index, vertex_index in zip(triangle.loops, triangle.vertices):
-            position, normal, rgba, matrix = vertex(vertex_index)
+            position, normal, rgba, matrix, blend = vertex(vertex_index)
             if lit:
                 rgba = (
                     round(normal.x * 120) & 0xFF,
@@ -421,7 +442,7 @@ def _object_triangles(obj, bones, armature, rest_inverse, slot, material_info, n
                     raise ValueError(f"{obj.name} has a textured material but no UV map")
                 u, v = uv_layer.data[loop_index].uv
                 st = uv_to_raw(mode, width, height, u, v)
-            result.append(Corner(position, (int(st[0]), int(st[1])), rgba, matrix))
+            result.append(Corner(position, (int(st[0]), int(st[1])), rgba, matrix, blend))
         triangles.append(Triangle(tuple(result), key, None))
     return triangles
 
