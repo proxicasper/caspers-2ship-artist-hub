@@ -6,8 +6,10 @@ left unchanged: the new bones go in companion resources that the Casper's
 Artist Hub engine reads and other 2S2H builds ignore.
 
 * ``<skeleton>_extra`` lists the new bones (parents first): the bone each hangs
-  from (a game bone, or an earlier new bone), the joint position and rest
-  rotation relative to it, and the display list drawn on it.
+  from (a game bone, or an earlier new bone), the joint position and resting
+  rotation relative to it, and the display list drawn on it. The resting
+  rotation is the pose the bone holds in animations without data for it: zero
+  (the modelled shape), or the pose saved with "Save resting pose".
 * Each new bone's mesh is built from new objects (not imported game parts)
   whose vertices are mostly weighted to it. A vertex can also follow a game
   bone or another new bone (to keep seams joined); new bones' matrices sit in
@@ -21,7 +23,8 @@ import struct
 
 import bpy
 from bpy.props import BoolProperty
-from mathutils import Matrix, Vector
+from bpy.types import Operator
+from mathutils import Matrix, Quaternion, Vector
 
 from ..core.animation_writer import matrix_euler, to_binary_angle
 from ..core.bone_helpers import helper_bone_map
@@ -39,6 +42,7 @@ from ..core.f3d_parser import parse_scene
 from ..core.uv_mapping import uv_to_raw
 
 GAME_SCALE = 0.01
+RESTING_KEY = "ship_resting_pose"
 _COORDINATES = Matrix(((1.0, 0.0, 0.0), (0.0, 0.0, -1.0), (0.0, 1.0, 0.0)))
 BLOB_HEADER = bytes.fromhex("00000000424c424f00000000efbeaddeefbeadde") + bytes(0x40 - 20)
 ENGINE_NOTE = (
@@ -132,11 +136,28 @@ class MovingBones:
                 _int16(value / GAME_SCALE, f"{self.names[k]}'s joint position")
                 for value in (offset.x, offset.z, -offset.y)
             )
-            angles = matrix_euler(self.game_rotation(parent_matrix, matrix), self.order)
+            angles = matrix_euler(self.game_rotation(parent_matrix, self.resting(k)), self.order)
             rotation = tuple(to_binary_angle(angle) for angle in angles)
             code = parent if parent < len(self.game_names) else -(parent - len(self.game_names) + 1)
             values.append((code, position, rotation))
         return values
+
+    def resting(self, k):
+        """New bone ``k``'s frame in its saved resting pose (its rest frame without one).
+
+        A pose-bone rotation R turns the bone's frame by ml R ml^-1 relative to its parent's
+        (ml = the bone's rest matrix), whatever the parent's pose, so each bone's resting
+        rotation can be stored on its own."""
+        index = len(self.game_names) + k
+        matrix = self.rest[index]
+        saved = self.armature.data.bones[self.names[k]].get(RESTING_KEY)
+        if saved is None:
+            return matrix
+        local = self.armature.data.bones[self.names[k]].matrix_local.to_3x3().normalized()
+        turn = local @ Quaternion(saved).to_matrix() @ local.inverted()
+        result = (turn @ matrix.to_3x3()).to_4x4()
+        result.translation = matrix.translation
+        return result
 
     def skeleton_extra(self, display_lists):
         data = bytearray(b"XBN1" + struct.pack("<I", len(self.names)))
@@ -415,6 +436,89 @@ def draw_bone_toggle(panel_layout, context):
         panel_layout.label(text="Helper bone: not exported", icon="INFO")
 
 
+def _moving_pose_bones(context):
+    armature = context.object
+    if armature is None or armature.type != "ARMATURE" or "ship_bone_names" not in armature:
+        return None, []
+    names = moving_bone_names(armature)
+    return armature, [armature.pose.bones[name] for name in names]
+
+
+class SHIP_OT_save_resting_pose(Operator):
+    bl_idname = "ship_scene_modder.save_resting_pose"
+    bl_label = "Save Resting Pose"
+    bl_description = (
+        "Save the new moving bones' current pose as their resting pose: the pose they hold "
+        "in every game animation you have not animated them for"
+    )
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        return bool(_moving_pose_bones(context)[1])
+
+    def execute(self, context):
+        _armature, bones = _moving_pose_bones(context)
+        for bone in bones:
+            bone.bone[RESTING_KEY] = list(bone.matrix_basis.to_quaternion().normalized())
+        self.report({"INFO"}, f"Saved the resting pose of {len(bones)} new bone(s)")
+        return {"FINISHED"}
+
+
+class SHIP_OT_show_resting_pose(Operator):
+    bl_idname = "ship_scene_modder.show_resting_pose"
+    bl_label = "Show Resting Pose"
+    bl_description = "Pose the new moving bones in their saved resting pose"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        return any(RESTING_KEY in bone.bone for bone in _moving_pose_bones(context)[1])
+
+    def execute(self, context):
+        for bone in _moving_pose_bones(context)[1]:
+            saved = bone.bone.get(RESTING_KEY)
+            rotation = Quaternion(saved) if saved is not None else Quaternion()
+            translation, _rotation, scale = bone.matrix_basis.decompose()
+            bone.matrix_basis = Matrix.LocRotScale(translation, rotation, scale)
+        return {"FINISHED"}
+
+
+class SHIP_OT_clear_resting_pose(Operator):
+    bl_idname = "ship_scene_modder.clear_resting_pose"
+    bl_label = "Clear Resting Pose"
+    bl_description = "Forget the saved resting pose: new bones rest in their modelled shape"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        return any(RESTING_KEY in bone.bone for bone in _moving_pose_bones(context)[1])
+
+    def execute(self, context):
+        for bone in _moving_pose_bones(context)[1]:
+            if RESTING_KEY in bone.bone:
+                del bone.bone[RESTING_KEY]
+        return {"FINISHED"}
+
+
+CLASSES = (SHIP_OT_save_resting_pose, SHIP_OT_show_resting_pose, SHIP_OT_clear_resting_pose)
+
+
+def draw_resting_pose(panel_layout, context):
+    armature, bones = _moving_pose_bones(context)
+    if not bones:
+        return
+    saved = any(RESTING_KEY in bone.bone for bone in bones)
+    panel_layout.label(
+        text="Resting pose: saved" if saved else "Resting pose: modelled shape",
+        icon="POSE_HLT",
+    )
+    row = panel_layout.row(align=True)
+    row.operator(SHIP_OT_save_resting_pose.bl_idname, text="Save Current")
+    row.operator(SHIP_OT_show_resting_pose.bl_idname, text="Show")
+    row.operator(SHIP_OT_clear_resting_pose.bl_idname, text="Clear")
+
+
 def register_properties():
     for owner in (bpy.types.Bone, bpy.types.EditBone):
         owner.ship_moves = BoolProperty(
@@ -434,7 +538,9 @@ def unregister_properties():
 
 
 __all__ = [
+    "CLASSES",
     "MovingBones",
+    "draw_resting_pose",
     "animation_extra",
     "blob_resource",
     "draw_bone_toggle",

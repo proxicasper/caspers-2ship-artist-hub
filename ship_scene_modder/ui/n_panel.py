@@ -12,7 +12,7 @@ from ..operators.op_expression import expression_material
 from ..operators.op_import_scene import import_progress
 from ..operators.op_paint import normal_map_label, normal_map_material
 from ..operators.op_animation import animation_target, character_armature
-from ..operators.op_moving_bones import draw_bone_toggle
+from ..operators.op_moving_bones import draw_bone_toggle, draw_resting_pose
 from ..paths import mods_folder, output_archive, preferences, project_folder
 from ..properties import is_full_scene, is_static_import
 
@@ -210,6 +210,8 @@ class VIEW3D_PT_ship_scene_modder(Panel):
                     "Select a bone you added to choose whether it moves in the game "
                     "(new bone) or only helps with rigging.",
                 )
+            if context.object == armature:
+                draw_resting_pose(bones_box, context)
             motion = layout.box()
             motion.label(text="Animation", icon="ARMATURE_DATA")
             action = armature.animation_data.action if armature.animation_data else None

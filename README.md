@@ -270,14 +270,16 @@ v0.1.1); stock 2S2H loads the mod fine but doesn't draw the new parts.
    to your new bones. Its edge vertices can be weighted to a body bone so the join stays closed. Game parts can't be
    weighted to new bones (the export says so); keep those vertices in the new object.
 4. Give it a material: one of the character's own, or your own picture with **New Image Material**.
-5. Animate the new bones in any animation you edit, then export. In the game's own animations they hold the pose you
-   modelled.
+5. Choose their **resting pose**: pose the new bones (for example a tail hanging down) and click **Save Current**
+   under *Resting pose* in the Bones box. They hold this pose in every animation you haven't animated them for.
+   **Show** puts them back in it; **Clear** goes back to the shape you modelled.
+6. Animate the new bones in any animation you edit, then export.
 
 Good to know:
 
 - The game's skeleton and animations stay unchanged; the new bones live in extra files next to them.
-- New bones snap into each animation's pose instead of blending into it, and they follow the whole-body animation
-  (not the separate upper-body one Link uses while holding items).
+- New bones blend between animations like the rest of the body, and on Link they follow the upper-body animation
+  he uses while holding items when they hang from his upper body.
 - New moving bones work on Link (all forms) so far.
 
 ## Not supported (yet)
