@@ -89,10 +89,14 @@ MyMod/
    Scene + Collision** or **Import Object**). A progress bar shows under the button; large scenes take a little while.
    Press **Esc** to cancel. Import one asset at a time.
 4. Edit.
-5. Click **Export Mod (.o2r)**. The mod is written to `output/<project name>.o2r`, and with **Install into mods
+5. **Turn everything into triangles before exporting.** The game only draws triangles. In Edit Mode, select
+   everything (`A`) and choose **Face → Triangulate Faces** (`Ctrl+T`). Quads and n-gons in scenes and collision are
+   skipped on export, which leaves holes in the game. Characters are triangulated for you on export, but doing it
+   yourself lets you see and control how each quad is split.
+6. Click **Export Mod (.o2r)**. The mod is written to `output/<project name>.o2r`, and with **Install into mods
    folder** on (the default) it's also copied into the game's `mods/` folder. To write somewhere else, fill in
    **Output Mod .o2r**. A message tells you when the export worked and whether the mod is in the `mods/` folder.
-6. Start the game. Mods are read when the game starts, so restart it after exporting.
+7. Start the game. Mods are read when the game starts, so restart it after exporting.
 
 **Good to know about the `mods/` folder:** 2S2H loads `.o2r` files from `mods/` *and every folder inside it*. To set
 a mod aside, move it out of `mods/` completely, or turn it off in the game under **Settings → Mod Menu**. If two
@@ -215,7 +219,8 @@ differently from Blender. Editing animations and exporting them to the game is o
 - **Keep those names.** The exporter finds collision by the collection name `<SCENE>_Collision` and the surface type
   by the `col_type_NN` material number. New collision faces without one of those materials get the type of the
   nearest original face of the same kind (floor, wall or ceiling).
-- **Triangulate before exporting** (*Face → Triangulate Faces*, `Ctrl+T`).
+- **Triangulate before exporting** (*Face → Triangulate Faces*, `Ctrl+T`). Faces with more than three corners are
+  skipped, so Link could fall through a gap.
 - Collision supports up to 8,191 vertices per scene; the panel shows the count.
 
 ---
