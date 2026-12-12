@@ -476,7 +476,7 @@ class SHIP_SCENEMODDER_OT_export_scene(Operator):
                         context, scene, visual_collection_name, resource_folder
                     )
                     modifications.update(normal_maps)
-                    report_lines.append(f"{len(normal_maps)} normal maps (need the normal-map engine patch)")
+                    report_lines.append(f"{len(normal_maps)} normal maps (need the Artist Hub engine build)")
 
                 if settings.export_material_maps:
                     material_maps = _texture_map_modifications(

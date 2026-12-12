@@ -71,8 +71,8 @@ team. The Legend of Zelda and Majora's Mask are trademarks of Nintendo.*
 **No.** Scene, collision and character mods use the same resource format as any other 2S2H mod and work with a normal
 2S2H install: put the `.o2r` in `mods/` and start the game.
 
-The one exception is **normal maps**, which need a 2S2H build with normal-map support (see [Normal maps](#normal-maps)).
-A normal 2S2H simply ignores them.
+The exceptions are **normal maps**, **material maps**, **new moving bones** and **blended vertices**. They need the
+[Artist Hub build](#the-artist-hub-build-of-2s2h); a normal 2S2H loads the mod and leaves them out.
 
 ### Which systems does it work on?
 
@@ -80,9 +80,8 @@ A normal 2S2H simply ignores them.
   been tested on Linux.
 - **The mods it makes** (scenes, collision, characters, textures) work with every 2S2H graphics backend: OpenGL,
   DirectX 11 and Metal. Most mods use the same resources on every system.
-- **Normal maps** need the normal-map engine build. It covers all three renderers: OpenGL, DirectX 11 (Windows) and
-  Metal (macOS). OpenGL is tested; DirectX 11 and Metal are new and still need testers. If they give you trouble,
-  switch 2S2H to OpenGL in its graphics settings. Builds for every system are on the [Releases page](https://github.com/proxicasper/caspers-2ship-artist-hub/releases).
+- **The Artist Hub build of 2S2H** is made for Windows, macOS and Linux. OpenGL is tested on Linux; DirectX 11
+  (Windows) and Metal (macOS) still need testers.
 
 ## Project folders
 
@@ -93,7 +92,7 @@ extension creates:
 MyMod/
 ├── MyMod.blend
 ├── textures/   game textures exported for painting
-├── images/     images you make for the mod, such as normal maps
+├── images/     images you make for the mod, and the maps that go with them
 └── output/     exported .o2r files
 ```
 
@@ -279,8 +278,8 @@ poses can sink slightly into the floor in Blender, because the game handles heig
 
 ### New moving bones
 
-Give a character parts that move on their own, such as a tail. They need the Artist Hub engine build (releases after
-v0.1.1); stock 2S2H loads the mod fine but doesn't draw the new parts.
+Give a character parts that move on their own, such as a tail. They need the
+[Artist Hub build](#the-artist-hub-build-of-2s2h) (v0.1.2 or newer); stock 2S2H loads the mod fine but doesn't draw the new parts.
 
 1. In Edit Mode, add the bones, parented to a game bone (for example the waist) or to each other.
 2. Select each one and tick **moves in the game** in the sidebar's **Bones** box. Bones you leave unticked are
@@ -316,25 +315,36 @@ What's planned is in the [roadmap](ROADMAP.md).
 - Collision water boxes and camera data (kept unchanged from the game).
 - Master Quest scene folders.
 
-## Normal maps
+## The Artist Hub build of 2S2H
 
-Normal maps need a 2S2H build with normal-map support; stock 2S2H ignores them. Everything else in this extension
-works with stock 2S2H.
+An optional, complete 2S2H that can show things the standard one can't: normal maps, material maps, new moving bones
+and smoothly blended joints from your mods. It also adds an **Artist Hub** menu with:
 
-**Getting the normal-map build:** it's a complete 2S2H, installed like the official one.
+- **Effects:** bloom, ambient occlusion, distance haze and a modern sky.
+- **Shading:** cel shading, and the strength of material maps.
+- **Colour:** presets, light and colour sliders, and a colour mixer.
+- **Fonts:** your own fonts for title cards and dialogue, and your own title card banners.
 
-1. Download `2ship-normalmaps-windows.zip`, `-mac.zip` or `-linux.zip` from the [Releases page](https://github.com/proxicasper/caspers-2ship-artist-hub/releases) and unzip it
-   into a **new folder**, separate from your normal 2S2H.
+All effects are off until you turn them on.
+
+**Installing it:**
+
+1. Download `2ship-artist-hub-windows.zip`, `-mac.zip` or `-linux.zip` from the [Releases page](https://github.com/proxicasper/caspers-2ship-artist-hub/releases)
+   and unzip it into a **new folder**, separate from your normal 2S2H.
 2. Start it: `2ship.exe` on Windows, the `2Ship.dmg` app on macOS, `2ship.appimage` on Linux (you may need to make it
    executable first). The first time, it builds its `mm.o2r` from your own ROM, like any 2S2H. You can also copy the
    `mm.o2r` you already have into the folder.
 3. Put your mods in **this** install's `mods/` folder, and point the extension's **2S2H mods folder** setting there.
    To bring your progress along, copy your `saves/` folder over.
-4. Normal maps work with every renderer (OpenGL, DirectX 11, Metal). DirectX 11 and Metal are still untested: if you see
-   broken graphics or a crash there, switch to OpenGL in 2S2H's graphics settings and please report it.
 
-The build looks exactly like stock 2S2H except for your normal maps. The engine changes themselves are in
-[engine/normal-maps](engine/normal-maps/README.md).
+It works with OpenGL, DirectX 11 (Windows) and Metal (macOS). DirectX 11 and Metal haven't been tested on real Windows
+and Mac computers yet: if you see broken graphics or a crash there, switch to OpenGL in 2S2H's graphics settings and
+please report it. The source code is on the `caspers-artist-hub` branch of
+[proxicasper/2ship2harkinian](https://github.com/proxicasper/2ship2harkinian/tree/caspers-artist-hub).
+
+## Normal maps
+
+Normal maps need the [Artist Hub build](#the-artist-hub-build-of-2s2h); stock 2S2H ignores them.
 
 **Adding one:** select a part of the model, click on the material you want in the Material panel, then click **Add
 Normal Map** in the sidebar's **Textures** box. A flat `<texture>_nrm.png` appears in the textures folder next to
@@ -353,7 +363,7 @@ exporting them. If you're not sure, export without it: if raised details look su
 ## Material maps
 
 Material maps tell the game what a surface is made of, so a sword can gleam and a gem can glow in the dark. Like
-normal maps, they need the Artist Hub build of 2S2H, show up on surfaces the game lights itself, and are ignored by
+normal maps, they need the [Artist Hub build](#the-artist-hub-build-of-2s2h), show up on surfaces the game lights itself, and are ignored by
 stock 2S2H.
 
 **Adding one:** select a part of the model, click on the material you want in the Material panel, then click **Add

@@ -13,7 +13,7 @@ what has been verified, and what is left. For using the extension, see the [READ
 | `ship_scene_modder/ui/` | The 3D Viewport N-panel ("2Ship Artist Hub" tab). |
 | `ship_scene_modder/paths.py` | Where the game archive, mods folder, project folder and output live (extension preferences + the saved .blend's folder). |
 | `ship_scene_modder/tests/` | `test_reference_pipeline.py`, built on small synthetic archives (no game data). |
-| `engine/normal-maps/` | The normal-map engine patches (`libultraship.patch`, `2ship2harkinian.patch`, against 2S2H `99a989d7`) and how to build them. |
+| `engine/normal-maps/` | The normal-maps-only engine patches from v0.1.1 (the full engine is the `caspers-artist-hub` branch of `proxicasper/2ship2harkinian`) (`libultraship.patch`, `2ship2harkinian.patch`, against 2S2H `99a989d7`) and how to build them. |
 | `engine/patchers/` | `swap_shader.py` puts a changed `default.shader.glsl` into a copy of `2ship.o2r` for testing. |
 | `scripts/` | The original standalone scripts the extension replaced (CLI exporters, Blender text-editor scripts, diagnostics). Kept for reference. They read `SHIP_GAME_DIR` (2S2H folder with `mm.o2r` and `mods/`, default `~/2s2h`) and `SHIP_WORK_DIR` (JSON/PNG cache, default `~/2s2h_work`). |
 | `tests/legacy/` | The original synthetic test harnesses and a standalone C++ test for the tangent-space lighting helper. |

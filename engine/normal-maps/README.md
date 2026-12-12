@@ -1,5 +1,9 @@
 # Normal-map engine patch
 
+> These patches contain **only normal maps**, as released in v0.1.1. Everything newer (material maps, effects, cel
+> shading, moving bones) is in the Artist Hub build, whose source is the `caspers-artist-hub` branch of
+> [proxicasper/2ship2harkinian](https://github.com/proxicasper/2ship2harkinian/tree/caspers-artist-hub).
+
 Stock 2 Ship 2 Harkinian ignores normal maps. These two patches add normal-map support to its OpenGL, DirectX 11 and
 Metal renderers (2S2H has no Vulkan renderer). Nothing else changes: a texture without a normal map looks exactly as it
 does in stock 2S2H. OpenGL is tested in the game; DirectX 11 and Metal compile but still need testing on Windows and
