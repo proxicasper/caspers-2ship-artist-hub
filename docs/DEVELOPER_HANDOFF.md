@@ -194,6 +194,24 @@ existing nodes). Export packs every image on a Principled Normal input as an RGB
 (`ship_uses_vertex_colors`) materials and runtime-segment (expression) materials get a warning: the engine ignores
 the first and only pairs the second with the default expression.
 
+### Material maps (`core/material_map.py`, `operators/op_material_map.py`)
+
+`<diffuse path>_orm`, an RGBA32 version-0 texture: red occlusion, green roughness, blue metal, alpha 255 minus glow.
+(255, 255, 0, 255) changes nothing, and the engine uses it for textures without a map. `packed_material_map` reads the
+Principled BSDF: Metallic, Roughness and Emission Strength (times Emission Color, unless that is the texture itself),
+each a slider or an image, optionally through Separate Color, Invert, RGB to BW or Math (add, subtract, multiply);
+any other node is refused by name. Occlusion has no socket: it is an image node named or labelled `Occlusion`.
+Channels of different sizes are scaled to the largest; a map without images is 1x1, and one that changes nothing is
+not written.
+
+A material only counts once *Add Material Map* set `ship_material_map` on it or an image feeds one of the channels,
+because Blender starts every material at a roughness of 0.5. Images the hub makes for a texture (normal maps and these
+channels) carry `ship_normal_for`, which keeps the texture pickers from mistaking them for the texture. Both map kinds
+are written by `_texture_map_modifications`, which refuses two different maps for one texture.
+
+The engine side is in the Artist Hub fork: `Interpreter::ImportTextureMap` loads the maps, and `materialColor` in the
+default shaders lights them.
+
 ### New materials on characters (`core/character_writer.py`, `operators/op_export_character.py`)
 
 A material without `ship_uv_mode` is new. Its Base Color image becomes `objects/<object>/shipTex_<crc64(image
@@ -308,6 +326,7 @@ byte-for-byte, and gives untyped faces the type of the nearest original face of 
 | Texture painting in Blender | Human Link: 48 PNGs (all expressions); unedited export writes nothing; edited and 4x upscaled RGBA16 and CI8 textures export as scaled raw RGBA32. |
 | Texture painting in the game | 4x replacements of palette (CI8) and RGBA16 textures on Human Link render at full resolution. |
 | Normal maps in the game | Exaggerated `_nrm` maps on 15 Human Link textures render as lit bumps with the patched OpenGL engine. DirectX 11 and Metal: C++ compiles on CI; shaders not yet run (they compile at runtime). |
+| Material maps | Blender: untouched materials write nothing; sliders, painted channels and refusals checked on Human Link. Hidden game runs (OpenGL, Linux) show metal, gloss, glow and occlusion, with and without cel shading; without maps the shader's output is identical to before. DirectX 11 matches OpenGL on 300 random materials (Wine, Microsoft's compiler). Metal only type-checked. |
 | New materials in the game | A new checker image on Human Link's tunic renders untinted; parts drawn afterwards are unaffected. |
 | New materials on scenes | Blender: new images on 94 lit faces of `Z2_CLOCKTOWER` and 1,080 pre-lit faces of `Z2_YOUSEI_IZUMI` export and re-parse with no missing faces and no parser problems. Verified in the game: both render with the correct shading and the surrounding geometry is unaffected. |
 | New materials on rooms and objects | `Z2_CLOCKTOWER` room 0 and `object_market_obj` (West Clock Town): checker on the clock tower base and the bank frames shows in the game by day and by night; no other room's lists are written. |
@@ -326,7 +345,8 @@ byte-for-byte, and gives untyped faces the type of the nearest original face of 
    it takes the extra vertex data (`CCFeaturesUseNormals`: default shader, at least one colour input, and at most 16
    vertex attributes in total); the interpreter asks `GfxRenderingAPI::ShaderUsesNormals(prg)`. There is no Vulkan
    renderer in 2S2H.
-2. **Optional visual effects in the engine** (bloom, AO, grading, cel shading; per-effect toggles).
+2. **The engine's effects, cel shading and material maps on DirectX 11 and Metal** need testing on real Windows and
+   macOS machines.
 3. Curve skeletons and new moving bones on skin characters; collision water boxes and camera data. (Majora's Mask has
    no Master Quest scenes; the archive only has `scenes/nonmq`.)
 4. `tests/legacy/` harnesses still expect the sandbox paths they were written in (`/tmp/wb`, `/mnt/user-data/outputs`)

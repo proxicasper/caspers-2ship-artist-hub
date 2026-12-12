@@ -34,14 +34,21 @@ but the order can change. Ideas and help are welcome; see [CONTRIBUTING.md](CONT
 - Scene visual and collision export.
 - Project folders, a progress bar while importing, and an export confirmation.
 
+- Material maps (metal, roughness, glow and occlusion), on game textures and brand-new materials. In the Artist Hub
+  engine and the extension; waiting for testers.
+- Optional effects in the engine: bloom, ambient occlusion, haze, colour grading and cel shading, each with its own
+  in-game switch. Checked on Linux; DirectX 11 and Metal are waiting for testers.
+
 ## Next
 
-1. **Optional visual effects in the engine.** Bloom, ambient occlusion, colour grading and cel shading, each with
-   an in-game switch, plus more material maps alongside normal maps.
-2. **Testing on Windows, macOS and Blender 4.2**, including normal maps on DirectX 11 and Metal, and confirming the scene export path in the game.
+1. **Testing on Windows, macOS and Blender 4.2**, including normal maps on DirectX 11 and Metal, and confirming the scene export path in the game.
 
 ## Later
 
+- Godlight: shafts of sunlight streaming past buildings, trees and clouds, as an optional engine effect.
+- Longer draw distance: objects and characters that would be close enough to see stay visible instead of
+  disappearing, tuned so it stays fast.
 - "Curve" skeletons (the treasure-chest light beam and the Song of Time warp effect), and new moving bones on Epona.
 - Collision water boxes and camera data.
 - Viewport overlays for collision surface types.
+- Lowest priority for now: a jumping animation, and a modern jump button.

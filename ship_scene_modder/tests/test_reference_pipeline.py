@@ -6,6 +6,8 @@ from collections import Counter
 from pathlib import Path
 from zipfile import ZIP_STORED, ZipFile
 
+import numpy
+
 from ship_scene_modder.core import (
     MeshInput,
     MeshPolygon,
@@ -48,6 +50,7 @@ from ship_scene_modder.core.character_writer import (
 )
 from ship_scene_modder.core.bone_helpers import two_strongest
 from ship_scene_modder.core.crc64 import crc64
+from ship_scene_modder.core.material_map import pack_material_map
 from ship_scene_modder.core.f3d_parser import VERTEX_DATA_OFFSET, VERTEX_RECORD
 from ship_scene_modder.core.animation_pose import frame_pose
 from ship_scene_modder.core.skeleton_parser import Skeleton, SkeletonLimb, parse_animation
@@ -477,6 +480,20 @@ class ReferencePipelineTests(unittest.TestCase):
                 self.assertEqual(result.stats["vertices_moved"], 1)
             with ZipFile(mod_path, "r") as mod_archive:
                 self.assertEqual(set(mod_archive.namelist()), {self.parsed["vertex_files"][0][0]})
+
+    def test_material_map_packs_channels_and_skips_unchanged(self):
+        self.assertIsNone(pack_material_map())
+        self.assertIsNone(pack_material_map(occlusion=numpy.ones((4, 4)), roughness=2.0, metal=-1.0))
+        self.assertEqual(pack_material_map(1.0, 0.2, 1.0, 0.0), (1, 1, bytes((255, 51, 255, 255))))
+        self.assertEqual(pack_material_map(glow=1.0), (1, 1, bytes((255, 255, 0, 0))))
+        # Rows run from the top down; smaller images are scaled up to the largest.
+        width, height, data = pack_material_map(
+            roughness=numpy.array([[0.0, 1.0, 1.0, 1.0], [1.0] * 4]), metal=numpy.array([[0.0, 1.0]])
+        )
+        self.assertEqual((width, height, len(data)), (4, 2, 32))
+        self.assertEqual(list(data[1:16:4]), [0, 255, 255, 255])
+        self.assertEqual(list(data[2:16:4]), [0, 64, 191, 255])
+        self.assertEqual(data[2:16:4], data[18::4])
 
     def test_stage3_rgba32_resource_layout(self):
         pixels = bytes((0, 64, 128, 255, 255, 192, 32, 255))

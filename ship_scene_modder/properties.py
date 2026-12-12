@@ -145,6 +145,11 @@ class SHIP_SCENEMODDER_PG_Settings(PropertyGroup):
         description="Pack images connected to material Normal inputs as paired RGBA32 resources",
         default=False,
     )
+    export_material_maps: BoolProperty(
+        name="Material Maps (_orm)",
+        description="Pack the metal, roughness, glow and occlusion of materials that have a material map",
+        default=False,
+    )
     normal_green_flip: BoolProperty(
         name="Flip Green Channel",
         description="Invert the green channel of normal maps when exporting. Use it for DirectX-style maps, or if bumps look inside-out in the game",

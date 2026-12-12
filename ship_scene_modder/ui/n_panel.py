@@ -10,6 +10,7 @@ from ..core.col_codec import MAX_VERTICES
 from ..operators.op_export_scene import collision_vertex_count
 from ..operators.op_expression import expression_material
 from ..operators.op_import_scene import import_progress
+from ..operators.op_material_map import CHANNELS, channel_image, has_material_map, principled
 from ..operators.op_paint import normal_map_label, normal_map_material
 from ..operators.op_animation import animation_target, character_armature
 from ..operators.op_moving_bones import draw_bone_toggle, draw_resting_pose
@@ -33,6 +34,41 @@ def _draw_wrapped_text(layout, context, text: str):
     column.scale_y = 0.7
     for line in textwrap.wrap(text, width=wrap_width, break_long_words=True):
         column.label(text=line)
+
+
+def _draw_material_map(layout, material):
+    """Metal, roughness, glow and occlusion of the active material."""
+    shader = principled(material)
+    if shader is None:
+        return
+    if not has_material_map(material):
+        layout.operator(
+            "ship_scene_modder.add_material_map",
+            text=f"Add Material Map: {normal_map_label(material)}",
+            icon="SHADING_RENDERED",
+        )
+        return
+    box = layout.box()
+    header = box.row()
+    header.label(text=f"Material Map: {normal_map_label(material)}", icon="SHADING_RENDERED")
+    header.operator("ship_scene_modder.remove_material_map", text="", icon="X")
+    for channel, (label, socket_name, _text) in CHANNELS.items():
+        row = box.row(align=True)
+        image = channel_image(material, channel)
+        socket = shader.inputs[socket_name] if socket_name else None
+        if image is not None:
+            row.label(text=f"{label}: {image.name}", icon="IMAGE_DATA")
+            continue
+        if socket is not None and socket.links:
+            row.label(text=f"{label}: from nodes", icon="NODETREE")
+            continue
+        if socket is not None:
+            row.prop(socket, "default_value", text=label, slider=True)
+        else:
+            row.label(text=f"{label}: none")
+        row.operator(
+            "ship_scene_modder.paint_material_channel", text="", icon="TPAINT_HLT"
+        ).channel = channel
 
 
 class SHIP_SCENEMODDER_UL_assets(UIList):
@@ -194,8 +230,9 @@ class VIEW3D_PT_ship_scene_modder(Panel):
                     text=f"Add Normal Map: {normal_map_label(material)}",
                     icon="NORMALS_FACE",
                 )
+                _draw_material_map(paint, material)
             else:
-                paint.label(text="Select a textured part to add a normal map", icon="INFO")
+                paint.label(text="Select a textured part to add a normal or material map", icon="INFO")
 
         armature = character_armature(context)
         if armature is not None:
@@ -287,6 +324,7 @@ class VIEW3D_PT_ship_scene_modder(Panel):
                 "DirectX tool, or the bumps look inside-out in the game, turn on the flip.",
             )
             exports.prop(settings, "normal_green_flip", text="Flip Green Channel")
+        exports.prop(settings, "export_material_maps")
 
         if settings.export_collision and full_scene:
             try:

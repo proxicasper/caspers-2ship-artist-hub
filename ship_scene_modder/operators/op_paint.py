@@ -35,10 +35,12 @@ def image_rgba(image):
     pixels = numpy.empty(width * height * image.channels, dtype=numpy.float32)
     image.pixels.foreach_get(pixels)
     pixels = pixels.reshape(height, width, image.channels)[::-1]
-    if image.channels == 3:
+    if image.channels == 1:
+        pixels = numpy.repeat(pixels, 3, axis=2)
+    if pixels.shape[2] == 3:
         pixels = numpy.concatenate((pixels, numpy.ones((height, width, 1), numpy.float32)), axis=2)
-    elif image.channels != 4:
-        raise ValueError(f"Image {image.name!r} must be RGB or RGBA")
+    elif pixels.shape[2] != 4:
+        raise ValueError(f"Image {image.name!r} must be grey, RGB or RGBA")
     rgba = numpy.rint(numpy.clip(pixels, 0.0, 1.0) * 255.0).astype(numpy.uint8)
     return width, height, rgba.tobytes()
 
@@ -259,6 +261,8 @@ class SHIP_SCENEMODDER_OT_reload_paint_textures(Operator):
         return {"FINISHED"}
 
 
+# Images made by the hub to go with a texture (normal maps, and the channels of material maps)
+# carry a "ship_normal_for" property, so they are never mistaken for the texture itself.
 FLAT_NORMAL = bytes((128, 128, 255, 255))
 
 
@@ -284,6 +288,34 @@ def normal_map_label(material):
     return image.name if image is not None else material.name
 
 
+def map_target(context, material):
+    """Where a map painted for a material's texture goes: (folder, texture path, (width, height))."""
+    new_material = not material.get("ship_texture_path")
+    folder = project_subfolder("images") if new_material else textures_folder(context)
+    if folder is None:
+        raise ValueError("Save the .blend in a project folder first (New Project)")
+    # A new material's maps are saved next to its own image and named after it.
+    texture_path = Path(material_image(material).name).stem if new_material else material["ship_texture_path"]
+    diffuse = material_image(material)
+    if diffuse is None or diffuse.get("ship_normal_for"):
+        diffuse = None
+    width, height = (int(diffuse.size[0]), int(diffuse.size[1])) if diffuse else (0, 0)
+    if width <= 0 or height <= 0:
+        width, height = (int(v) for v in material.get("ship_texture_size", (32, 32)))
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder, texture_path, (width, height)
+
+
+def map_notes(material, kind):
+    """Reasons the game won't (always) show a map on this material."""
+    notes = []
+    if material.get("ship_texture_path") and material.get("ship_uses_vertex_colors", True):
+        notes.append(f"this surface has its lighting baked in, so the game won't show the {kind}")
+    if int(material.get("ship_segment", -1)) >= 0:
+        notes.append("it only shows with the default expression")
+    return notes
+
+
 class SHIP_SCENEMODDER_OT_add_normal_map(Operator):
     bl_idname = "ship_scene_modder.add_normal_map"
     bl_label = "Add Normal Map"
@@ -299,34 +331,16 @@ class SHIP_SCENEMODDER_OT_add_normal_map(Operator):
 
     def execute(self, context):
         material = normal_map_material(context)
-        new_material = not material.get("ship_texture_path")
-        folder = project_subfolder("images") if new_material else textures_folder(context)
-        if folder is None:
-            self.report({"ERROR"}, "Save the .blend in a project folder first (New Project)")
-            return {"CANCELLED"}
-        if new_material:
-            # Saved next to the new material's own image, named after it.
-            diffuse_image = material_image(material)
-            texture_path = Path(diffuse_image.name).stem
-        else:
-            texture_path = material["ship_texture_path"]
         tree = material.node_tree
         shader = next((node for node in tree.nodes if node.type == "BSDF_PRINCIPLED"), None)
         if shader is None:
             self.report({"ERROR"}, "This material has no Principled BSDF")
             return {"CANCELLED"}
-        diffuse = next(
-            (
-                node.image for node in tree.nodes
-                if node.type == "TEX_IMAGE" and node.image is not None
-                and not node.image.get("ship_normal_for")
-            ),
-            None,
-        )
-        width, height = (int(diffuse.size[0]), int(diffuse.size[1])) if diffuse else (0, 0)
-        if width <= 0 or height <= 0:
-            width, height = (int(v) for v in material.get("ship_texture_size", (32, 32)))
-        folder.mkdir(parents=True, exist_ok=True)
+        try:
+            folder, texture_path, (width, height) = map_target(context, material)
+        except ValueError as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
         path = folder / f"{_basename(texture_path)}_nrm.png"
         if not path.exists():
             write_png_rgba(str(path), width, height, FLAT_NORMAL * (width * height))
@@ -361,13 +375,7 @@ class SHIP_SCENEMODDER_OT_add_normal_map(Operator):
         image_node.image = image
         context.scene.ship_scene_modder.export_normal_maps = True
 
-        notes = []
-        if not new_material and material.get("ship_uses_vertex_colors", True):
-            notes.append(
-                "this surface has its lighting baked in, so the game won't show the normal map"
-            )
-        if int(material.get("ship_segment", -1)) >= 0:
-            notes.append("it only shows with the default expression")
+        notes = map_notes(material, "normal map")
         message = f"Normal map {path.name} connected"
         if notes:
             message += "; note: " + "; ".join(notes)

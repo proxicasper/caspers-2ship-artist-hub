@@ -47,7 +47,9 @@ team. The Legend of Zelda and Majora's Mask are trademarks of Nintendo.*
 - **Paint textures** in Photoshop, Procreate or any other app, at any resolution, and load them back.
 - **Edit animations.** Load the game's own animations onto an imported character, change them in Blender, and
   export them back into the game.
-- **Normal maps** for the normal-map build of 2S2H (see [Normal maps](#normal-maps)).
+- **Normal maps** for the Artist Hub build of 2S2H (see [Normal maps](#normal-maps)).
+- **Material maps:** make surfaces metallic, glossy or glowing, also for the Artist Hub build (see
+  [Material maps](#material-maps)).
 
 ## Requirements
 
@@ -347,6 +349,33 @@ lighting baked into the model, so normal maps don't change them; the button tell
 Normal maps are read **OpenGL-style** (green means "facing up"), the convention used by Blender, Krita and Substance
 Painter's OpenGL export. Maps from DirectX-style tools have green inverted; turn on **Flip Green Channel** when
 exporting them. If you're not sure, export without it: if raised details look sunken in the game, turn it on.
+
+## Material maps
+
+Material maps tell the game what a surface is made of, so a sword can gleam and a gem can glow in the dark. Like
+normal maps, they need the Artist Hub build of 2S2H, show up on surfaces the game lights itself, and are ignored by
+stock 2S2H.
+
+**Adding one:** select a part of the model, click on the material you want in the Material panel, then click **Add
+Material Map** in the sidebar's **Textures** box. It starts out matte, exactly as the game draws it. Then set:
+
+- **Metal:** 0 for cloth, skin, leather and wood, 1 for metal. In-between values rarely look right, except where
+  metal is rusty or dirty.
+- **Roughness:** how blurry reflections are. 1 is matte, 0 is a mirror. Polished metal is around 0.2, leather around
+  0.4.
+- **Glow:** how much the texture shines by itself, in its own colours.
+
+For detail, click the brush next to a setting. It makes a grey image next to the texture that you can paint, in
+Blender or any other app: white is 1, black is 0. **Occlusion** is always painted: make folds and gaps dark, and less
+light reaches them. You can also connect your own images to Metallic, Roughness and Emission Strength on the
+Principled BSDF, and they're exported the same way. Set their colour space to **Non-Color**, so Blender shows them
+as the game will.
+
+Several materials in Blender can share one game texture. The game has one material map per texture, so it changes all
+of them.
+
+In the game, **Artist Hub → Shading** has a **Material Maps** switch and a **Shine** slider. With **Cel Shading** on,
+reflections turn into crisp, drawn shapes.
 
 ## Sharing mods
 
