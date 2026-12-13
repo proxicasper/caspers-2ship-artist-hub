@@ -10,7 +10,10 @@ but the order can change. Ideas and help are welcome; see [CONTRIBUTING.md](CONT
    [help from Mac owners](CONTRIBUTING.md#do-you-have-a-mac) is especially welcome.
 2. **Painted grass:** paint where grass, flowers or other small plants should grow in Blender, and the Artist Hub build
    draws them in the game. First standing still, then swaying in the wind and bending as Link walks through.
-3. **Smoother play:** finding the last small stutters. The Problem Log now counts every late picture.
+3. **Better water:** water that gets darker with depth, with moving ripples, sky reflections and sun glints, then foam along
+   the shore. An optional effect in the Artist Hub build, starting with the sea, lakes and ponds; rivers, waterfalls and
+   wakes behind Link come after.
+4. **Smoother play:** finding the last small stutters. The Problem Log now counts every late picture.
 
 ## Later
 
