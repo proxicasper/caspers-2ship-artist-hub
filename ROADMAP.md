@@ -16,8 +16,8 @@ but the order can change. Ideas and help are welcome; see [CONTRIBUTING.md](CONT
 4. **Smoother play:** finding the last small stutters. The Problem Log now counts every late picture.
 5. **Live reload:** save in Blender and see the change in the running game a moment later, without exporting by hand and
    restarting.
-6. **Photo mode:** pause, fly the camera, choose the time of day, blur the background, hide the HUD and save a picture,
-   with a slow turntable for showing off characters.
+6. **Photo mode:** pause, fly the camera, choose the time of day, hide the HUD and save a picture. With depth of field
+   (pick what's in focus and how soft the rest gets) and a slow turntable for showing off characters.
 7. **Artist views:** see the game as wireframe, normals, lighting only or collision, to find out why something looks
    the way it does.
 8. **Budget meter:** how many triangles and textures your model uses next to the original, in plain words.
