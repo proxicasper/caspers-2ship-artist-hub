@@ -8,15 +8,18 @@ but the order can change. Ideas and help are welcome; see [CONTRIBUTING.md](CONT
 1. **Testing on Windows, macOS and Blender 4.2**, including normal maps, materials and effects on DirectX 11 and Metal, and
    confirming the scene export path in the game. A Mac is the one thing this project doesn't have, so
    [help from Mac owners](CONTRIBUTING.md#do-you-have-a-mac) is especially welcome.
-2. **Swapping models:** exporting one character or object in another's place, for example Human Link instead of Deku Link,
-   by picking it from the export list.
+2. **Painted grass:** paint where grass, flowers or other small plants should grow in Blender, and the Artist Hub build
+   draws them in the game. First standing still, then swaying in the wind and bending as Link walks through.
 3. **Smoother play:** finding the last small stutters. The Problem Log now counts every late picture.
 
 ## Later
 
+- Swapping models: exporting one character or object in another's place, for example Human Link instead of Deku Link, by
+  picking it from the export list.
+- Camera angles: editing the cameras in cutscenes and the fixed views in rooms, as cameras in Blender.
 - HUD pictures of any shape: fit a picture with other proportions instead of squashing or stretching it.
 - "Curve" skeletons (the treasure-chest light beam and the Song of Time warp effect), and new moving bones on Epona.
-- Collision water boxes and camera data.
+- Collision water boxes.
 - Viewport overlays for collision surface types.
 - Lowest priority for now: a jumping animation, and a modern jump button.
 
