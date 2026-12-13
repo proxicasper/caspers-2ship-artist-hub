@@ -4,6 +4,10 @@ Thanks for wanting to help! This extension was built by one person with a lot of
 edges, and every bug report, question and fix is welcome. There's no wrong way to start: if you're unsure about
 something, open an issue and ask.
 
+Not a fan of GitHub? There will also be a thread for Casper's Artist Hub in the
+[official 2 Ship 2 Harkinian Discord server](https://discord.com/invite/sxrPyuh697), where you can report problems, ask questions and
+share what you've made.
+
 ## Reporting a problem
 
 Helpful things to include, if you can:
@@ -58,8 +62,17 @@ very welcome too.
 4. Open a pull request describing what changed and why. Small, focused pull requests are easiest to review, but
    don't let that stop you from sending something bigger; we can work through it together.
 
-Using AI tools is completely fine here; this project was made that way. Mentioning it in your pull request helps
-reviewers know what to look at more closely.
+Using AI tools to write code is completely fine here; this project's code was made that way. Mentioning it in your pull
+request helps reviewers know what to look at more closely. Art is a different story:
+
+## Art made by people
+
+This project is for artists, and what makes it exciting is seeing what *you* come up with. So there's one friendly
+request: please keep AI-generated images and audio out of it. They can't be accepted into the project, and we'd kindly
+ask you not to post them in the Discord thread either. Code is the one exception.
+
+Please don't let that make you shy about your own work! It doesn't have to be polished or finished. A wobbly first
+texture, a lopsided model or a half-done experiment is very welcome, and we'd love to see it.
 
 ## A note on game data
 

@@ -18,6 +18,22 @@ team. The Legend of Zelda and Majora's Mask are trademarks of Nintendo.*
 
 ---
 
+## Why it exists
+
+Modding a game often means getting past a lot of technical roadblocks before you can make anything. This project is
+here to take as many of those out of the way as possible, so artists can get to the fun part: changing how the game
+looks and making it their own. You don't need to be a programmer, and you don't need to have modded anything before.
+
+It's all experimental, so please experiment! Give someone a tail, repaint Clock Town, turn every slider up to see what
+happens. Your mods live in their own files and the original game data is never changed, so you can always take a mod out
+and try something else. Most of all, have fun with it.
+
+**Come and share what you make.** There will be a thread for Casper's Artist Hub in the
+[official 2 Ship 2 Harkinian Discord server](https://discord.com/invite/sxrPyuh697). Show what you've created, ask questions, or report a
+problem there if you'd rather not use GitHub.
+
+---
+
 ## What it looks like
 
 The same game and the same models, with the optional effects of the
