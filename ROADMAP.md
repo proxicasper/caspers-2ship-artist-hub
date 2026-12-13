@@ -37,7 +37,7 @@ but the order can change. Ideas and help are welcome; see [CONTRIBUTING.md](CONT
   shader nodes, on game textures and brand-new materials. In the Artist Hub engine and the extension; waiting for
   testers.
 - Optional effects in the engine: bloom, ambient occlusion, haze, colour grading, cel shading, a modern sky and godlight
-  (beams of sunlight past trees and buildings), each with its own in-game switch. Checked on Linux; DirectX 11 and Metal are waiting for testers.
+  (real shadows, and beams of sunlight past trees and buildings), each with its own in-game switch. Checked on Linux; DirectX 11 and Metal are waiting for testers.
 - A HUD page in the engine's Artist Hub menu: the HUD, pause screen and dialogue show the buttons of the controller you're
   using (Xbox, PlayStation, Nintendo or keyboard) and follow your own mapping, with your own pictures if you like; modern
   hearts; and quick item switching without opening the pause menu. Checked on Linux; waiting for testers.
