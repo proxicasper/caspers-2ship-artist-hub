@@ -324,8 +324,11 @@ and smoothly blended joints from your mods. It also adds an **Artist Hub** menu 
 - **Colour:** presets, light and colour sliders, and a colour mixer.
 - **Fonts:** your own fonts for title cards and dialogue, and your own title card banners.
 - **HUD:** the buttons of the controller you're using, in a plain modern look, modern hearts, and quick item switching.
-  Want to design your own? **Save Templates** writes every button and heart as a PNG: paint over them, save them in the
-  `buttons/` folder, and they show up while the game runs.
+  Choose the button that opens the item row under **Settings > Controls > Artist Hub Controls**.
+- **Your own HUD:** **Create HUD Folder** writes the buttons, hearts, items, numbers, clock and more as PNGs, sorted into
+  folders. Paint over any of them and keep its name, and the game shows your version right away.
+- **Problem Log:** if the game stutters, `logs/Artist Hub.log` says when, where and why. It stays on your computer; please
+  attach it when you report a problem.
 
 All effects are off until you turn them on.
 
