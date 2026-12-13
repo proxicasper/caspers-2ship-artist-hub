@@ -47,7 +47,7 @@ from .op_moving_bones import blob_resource, moving_bone_modifications, moving_bo
 from .op_export_skin import SkinPartExport
 from ..core.crc64 import crc64
 from ..core.f3d_parser import parse_scene
-from ..core.node_shader import output_node
+from ..core.material_map import output_node
 from .op_import_scene import SHARED_FOLDERS
 from ..core.skeleton_parser import limb_with_translation
 from ..core.tex_codec import encode_new_texture

@@ -47,8 +47,8 @@ team. The Legend of Zelda and Majora's Mask are trademarks of Nintendo.*
 - **Paint textures** in Photoshop, Procreate or any other app, at any resolution, and load them back.
 - **Edit animations.** Load the game's own animations onto an imported character, change them in Blender, and
   export them back into the game.
-- **Materials:** the shader nodes you add in Blender show up in the game, from normal maps and shiny metal to toon
-  shading (see [Materials](#materials)). For the Artist Hub build of 2S2H.
+- **Materials:** normal, metallic, roughness, occlusion and emission maps, set up the same way as for most game engines
+  (see [Materials](#materials)). For the Artist Hub build of 2S2H.
 
 ## Requirements
 
@@ -70,7 +70,7 @@ team. The Legend of Zelda and Majora's Mask are trademarks of Nintendo.*
 **No.** Scene, collision and character mods use the same resource format as any other 2S2H mod and work with a normal
 2S2H install: put the `.o2r` in `mods/` and start the game.
 
-The exceptions are **Blender shader nodes** (normal maps included), **new moving bones** and **blended vertices**. They need the
+The exceptions are **material maps** (normal, metallic, roughness, occlusion and emission), **new moving bones** and **blended vertices**. They need the
 [Artist Hub build](#the-artist-hub-build-of-2s2h); a normal 2S2H loads the mod and leaves them out.
 
 ### Which systems does it work on?
@@ -235,7 +235,7 @@ Good to know:
   stacked exactly on top of the day version, so every face is there twice. Change both copies, or the edit only
   shows at one time of day. Rooms that the game keeps several identical versions of (for different days or
   cutscenes) are imported once, and your edits go to every version.
-- New materials can use any of the nodes in [Materials](#materials), normal maps included.
+- New materials can have all the maps in [Materials](#materials), normal maps included.
 
 ### Editing animations
 
@@ -316,7 +316,7 @@ What's planned is in the [roadmap](ROADMAP.md).
 
 ## The Artist Hub build of 2S2H
 
-An optional, complete 2S2H that can show things the standard one can't: Blender materials, new moving bones
+An optional, complete 2S2H that can show things the standard one can't: material maps, new moving bones
 and smoothly blended joints from your mods. It also adds an **Artist Hub** menu with:
 
 - **Effects:** bloom, ambient occlusion, distance haze, godlight (real shadows from the sun, the moon and the nearest lamp, plus sunbeams; needs anti-aliasing off) and a modern sky.
@@ -349,42 +349,37 @@ please report it. The source code is on the `caspers-artist-hub` branch of
 
 ## Materials
 
-Build your materials with Blender's shader nodes, then export: they show up in the game. There are no extra buttons to
-press. It works on the game's own materials and on brand-new ones, and needs the
-[Artist Hub build](#the-artist-hub-build-of-2s2h). In a normal 2S2H, players see the plain textures instead.
+Materials work the way they do in most game engines, so what you learn here carries over to Unity, Unreal or Godot.
+Use one **Principled BSDF** per material and connect images to it; the game then lights it like everything else.
 
-**What you can use:**
+| Principled BSDF input | What to connect |
+|---|---|
+| **Base Color** | An image. On a game material, your own image replaces the game's texture |
+| **Normal** | A normal map image, through a **Normal Map** node (its Strength works too) |
+| **Metallic** | A slider or a grey image |
+| **Roughness** | A slider or a grey image |
+| **Emission Color** and **Strength** | A colour or an image: the parts that glow, on black |
 
-- Image Textures (up to 8 per material, besides the game's own texture), normal maps and bump
-- Noise, Voronoi, Wave, Checker and Gradient textures, with the same patterns as in Blender
-- Math, Color Ramp, curves, Mix, Mapping, Hue/Saturation and most other colour and vector nodes
-- Principled, Diffuse, Glossy, Emission and Transparent shaders, mixed or added together
-- **Shader to RGB**, Layer Weight and Fresnel, for toon shading and rim light
-- Node groups
+**Ambient occlusion** has no input in Blender: name its image node `Occlusion`, or use the glTF Material Output group. A
+packed image with occlusion, roughness and metallic in red, green and blue (often called an ORM map) works through a
+**Separate Color** node.
 
-If a node can't work in the game, the export tells you which material and node it is, exports everything else, and that
-material keeps its plain texture.
+The maps need the [Artist Hub build](#the-artist-hub-build-of-2s2h). In a normal 2S2H, players see the plain textures
+instead.
+
+**Procedural textures, colour nodes and toon shaders** only exist inside Blender. Game engines can't run them, so bake
+them to an image first: in **Render Properties**, choose **Cycles**, then use **Bake**. The export tells you which
+materials have nodes like that and exports everything else.
 
 **Good to know:**
 
+- The lighting always comes from the game. Lights, shadows and cel shading from Blender aren't exported; the Artist Hub
+  build has its own cel shading and shadows that treat every object the same.
 - Materials that share one game texture share one look, because the game finds a material by its texture. To give one
   object its own look, give it a new material.
 - A new material doesn't need an image: a plain Base Color works too.
-- See-through parts are cut out: each spot is either solid or invisible.
-- White Noise has different random values than in Blender, and displacement isn't shown.
-
-**Using the game's light and time:** Shader to RGB already reacts to the game's lights. If your shader works out light
-from a fixed direction, rename that node (select it and press F2) and the game fills in its own value:
-
-| Node name | What the game puts there |
-|---|---|
-| `Sun Direction` | The direction towards the main light |
-| `Sun Rotation` | The same, as a rotation for Vector Rotate or Mapping |
-| `Sun Color` | The main light's colour |
-| `Ambient Color` | The light from all around |
-| `Time` | Seconds, for anything that moves |
-
-A driver that uses the frame number, such as `#frame/24`, also keeps moving in the game.
+- Move or scale a texture by changing the mesh's UVs, not with a Mapping node.
+- See-through parts come from the Base Color image's own transparency.
 
 ### Painting normal maps
 
@@ -400,20 +395,19 @@ baked into the model, so normal maps don't change them; the button tells you whe
 Blender reads normal maps **OpenGL-style** (green means "facing up"). Maps from DirectX-style tools have green inverted;
 turn on **Flip Normal Maps (DirectX)** when exporting them. If raised details look sunken in the game, try that too.
 
-### Metal, roughness and glow
-
-Set these on the Principled BSDF, with sliders or images:
+### Metallic, roughness and emission
 
 - **Metallic:** 0 for cloth, skin, leather and wood, 1 for metal. In-between values rarely look right, except where
   metal is rusty or dirty.
 - **Roughness:** how blurry reflections are. 1 is matte, 0 is a mirror. Polished metal is around 0.2, leather around 0.4.
-- **Emission:** how much the surface shines by itself.
+- **Emission:** light the surface gives off by itself. Colours can't get brighter than white.
 
-Blender starts every material at a roughness of 0.5. The hub leaves that alone until you move one of these sliders.
+Blender starts every material at a roughness of 0.5. The hub leaves that alone until you change Metallic or Roughness.
 
-To paint them, click **Add Material Map** in the **Textures** box, then the brush next to a setting. It makes a grey
-image next to the texture: white is 1, black is 0. **Occlusion** is always painted: make folds and gaps dark, and less
-light reaches them. If you connect your own grey images, set their colour space to **Non-Color**.
+To paint them, click **Add Material Map** in the **Textures** box, then the brush next to a setting. It makes an image
+next to the texture. For metallic, roughness and occlusion, white is 1 and black is 0. For occlusion, make folds and
+gaps dark. For emission, paint what glows in its own colour on black. If you connect your own metallic, roughness or
+occlusion images, set their colour space to **Non-Color**.
 
 In the game, **Artist Hub → Shading** has a **Mod Materials** switch and a **Shine** slider. With **Cel Shading** on,
 reflections turn into crisp, drawn shapes.

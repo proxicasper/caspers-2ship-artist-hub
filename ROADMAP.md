@@ -33,8 +33,8 @@ but the order can change. Ideas and help are welcome; see [CONTRIBUTING.md](CONT
   engine. Verified in the game.
 - Scene visual and collision export.
 - Project folders, a progress bar while importing, and an export confirmation.
-- Blender materials in the game: normal maps, metal, roughness, glow, procedural textures, toon shading and most other
-  shader nodes, on game textures and brand-new materials. In the Artist Hub engine and the extension; waiting for
+- Blender materials in the game: normal, metallic, roughness, occlusion and emission maps on a Principled BSDF, as in
+  most game engines, on game textures and brand-new materials. In the Artist Hub engine and the extension; waiting for
   testers.
 - Optional effects in the engine: bloom, ambient occlusion, haze, colour grading, cel shading, a modern sky and godlight
   (real shadows, and beams of sunlight past trees and buildings), each with its own in-game switch. Checked on Linux; DirectX 11 and Metal are waiting for testers.

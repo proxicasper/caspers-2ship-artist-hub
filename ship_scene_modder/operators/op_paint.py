@@ -306,15 +306,11 @@ def map_target(context, material):
     return folder, texture_path, (width, height)
 
 
-def map_notes(material, kind):
-    """Reasons the game won't (always) show a map on this material."""
+def map_notes(material, suffix):
+    """Reasons the game won't (always) show a map on this material; suffix is `_nrm`, `_orm` or `_glow`."""
     notes = []
-    if material.get("ship_texture_path") and material.get("ship_uses_vertex_colors", True):
-        notes.append(
-            "this surface has its lighting baked in, so the game won't show the normal map"
-            if kind == "normal map" else
-            "this surface has its lighting baked in, so it reflects its surroundings but has no highlights"
-        )
+    if suffix != "_glow" and material.get("ship_texture_path") and material.get("ship_uses_vertex_colors", True):
+        notes.append("this surface has its lighting baked in, so normal, metal and roughness maps don't show on it")
     if int(material.get("ship_segment", -1)) >= 0:
         notes.append("it only shows with the default expression")
     return notes
@@ -379,7 +375,7 @@ class SHIP_SCENEMODDER_OT_add_normal_map(Operator):
         image_node.image = image
         context.scene.ship_scene_modder.export_materials = True
 
-        notes = map_notes(material, "normal map")
+        notes = map_notes(material, "_nrm")
         message = f"Normal map {path.name} connected"
         if notes:
             message += "; note: " + "; ".join(notes)
@@ -533,14 +529,33 @@ class SHIP_SCENEMODDER_OT_open_textures_folder(Operator):
         return {"FINISHED"}
 
 
+def _with_base_color_images(context, entries):
+    """The entries, with your own image in place of the game's where a material's Base Color uses one."""
+    collection = bpy.data.collections.get(context.scene.ship_scene_modder.visual_collection_name)
+    found = {_texture_key(source): (source, image) for source, image in entries}
+    for material in {
+        slot.material for obj in collection.all_objects if obj.type == "MESH" for slot in obj.material_slots
+        if slot.material is not None and slot.material.get("ship_texture_path")
+    }:
+        image = material_image(material)
+        if image is None or image.get("ship_normal_for"):
+            continue
+        source = _source(material["ship_texture_path"], material)
+        shown = image.get("ship_texture_path")
+        if shown == source["texture_path"] or shown in material.get("ship_expression_textures", []):
+            continue
+        found[_texture_key(source)] = (source, image)
+    return list(found.values())
+
+
 def painted_texture_modifications(context, archive):
-    """Replacement texture resources for every image that differs from the game's.
+    """Replacement texture resources for every image that differs from the game's, painted or your own.
 
     Returns ``(resources, report_lines)``.
     """
     if bpy.data.collections.get(context.scene.ship_scene_modder.visual_collection_name) is None:
         return {}, []
-    entries = asset_textures(context)
+    entries = _with_base_color_images(context, asset_textures(context))
     decoded = _decode_scene_textures(archive, [source for source, _image in entries])
     resources = {}
     edited_by = {}

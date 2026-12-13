@@ -37,7 +37,7 @@ def _draw_wrapped_text(layout, context, text: str):
 
 
 def _draw_material_map(layout, material):
-    """Metal, roughness, glow and occlusion of the active material."""
+    """Metallic, roughness, emission and occlusion of the active material."""
     shader = principled(material)
     if shader is None:
         return
@@ -56,6 +56,20 @@ def _draw_material_map(layout, material):
         row = box.row(align=True)
         image = channel_image(material, channel)
         socket = shader.inputs[socket_name] if socket_name else None
+        if channel == "glow":  # a colour (or image), then how strong it is
+            if image is not None:
+                row.label(text=f"{label}: {image.name}", icon="IMAGE_DATA")
+            elif socket.links:
+                row.label(text=f"{label}: from nodes", icon="NODETREE")
+            else:
+                row.prop(socket, "default_value", text=label)
+                row.operator(
+                    "ship_scene_modder.paint_material_channel", text="", icon="TPAINT_HLT"
+                ).channel = channel
+            strength = shader.inputs["Emission Strength"]
+            if not strength.links:
+                box.row().prop(strength, "default_value", text="Emission Strength")
+            continue
         if image is not None:
             row.label(text=f"{label}: {image.name}", icon="IMAGE_DATA")
             continue

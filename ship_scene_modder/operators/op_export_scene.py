@@ -24,10 +24,9 @@ from ..properties import is_full_scene, is_static_import
 from ..paths import output_archive as chosen_output_archive
 from ..core.skeleton_parser import parse_object_skeleton
 from .op_export_character import NewTextures, character_modifications, is_new_image_material
-from ..core.tex_codec import encode_rgba32_resource
 from .op_animation import animation_modifications
-from .op_nodes import material_modifications
-from .op_paint import image_rgba, painted_texture_modifications
+from .op_materials import material_modifications
+from .op_paint import painted_texture_modifications
 
 
 _GAME_SCALE = 0.01
@@ -206,59 +205,6 @@ def collision_vertex_count(context, scene):
     return len(_usable_collision_vertices(vertices, triangles))
 
 
-def _upstream_image(socket, visited):
-    if socket is None:
-        return None
-    for link in socket.links:
-        node = link.from_node
-        if node.as_pointer() in visited:
-            continue
-        visited.add(node.as_pointer())
-        if node.type == "TEX_IMAGE" and node.image is not None:
-            return node.image
-        for input_socket in node.inputs:
-            image = _upstream_image(input_socket, visited)
-            if image is not None:
-                return image
-    return None
-
-
-def _normal_image(material):
-    if not material.use_nodes or material.node_tree is None:
-        return None
-    for node in material.node_tree.nodes:
-        if node.type == "BSDF_PRINCIPLED":
-            image = _upstream_image(node.inputs.get("Normal"), set())
-            if image is not None:
-                return image
-    return None
-
-
-def _image_rgba_bytes(image, flip_green):
-    width, height, rgba = image_rgba(image)
-    if flip_green:
-        pixels = bytearray(rgba)
-        pixels[1::4] = bytes(255 - value for value in pixels[1::4])
-        rgba = bytes(pixels)
-    return width, height, rgba
-
-
-def _material_modifications(context, scene, collection_name, resource_folder, character):
-    """Normal maps, material maps and node programs of every material in use."""
-    settings = context.scene.ship_scene_modder
-
-    def normal_map(material):
-        image = _normal_image(material)
-        if image is None:
-            return None
-        return encode_rgba32_resource(*_image_rgba_bytes(image, settings.normal_green_flip))
-
-    render = context.scene.render
-    return material_modifications(
-        scene, collection_name, resource_folder, character, normal_map, render.fps / render.fps_base
-    )
-
-
 def _collision_resource(archive, scene):
     name = next(
         (
@@ -422,8 +368,8 @@ class SHIP_SCENEMODDER_OT_export_scene(Operator):
                     report_lines.extend(texture_lines)
 
                 if settings.export_materials:
-                    material_changes, material_lines = _material_modifications(
-                        context, scene, visual_collection_name, resource_folder, character
+                    material_changes, material_lines = material_modifications(
+                        scene, visual_collection_name, resource_folder, settings.normal_green_flip
                     )
                     modifications.update(material_changes)
                     report_lines.extend(material_lines)

@@ -143,8 +143,8 @@ class SHIP_SCENEMODDER_PG_Settings(PropertyGroup):
     export_materials: BoolProperty(
         name="Materials",
         description=(
-            "Show your materials in the game as they look in Blender: normal maps, metal, roughness, glow and "
-            "other shader nodes. Needs the Artist Hub build of 2S2H; other builds show the plain textures"
+            "Export each material's normal, metallic, roughness, occlusion and emission maps. "
+            "Needs the Artist Hub build of 2S2H; other builds show the plain textures"
         ),
         default=True,
     )
