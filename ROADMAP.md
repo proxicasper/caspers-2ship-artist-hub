@@ -21,12 +21,11 @@ but the order can change. Ideas and help are welcome; see [CONTRIBUTING.md](CONT
 7. **Artist views:** see the game as wireframe, normals, lighting only or collision, to find out why something looks
    the way it does.
 8. **Budget meter:** how many triangles and textures your model uses next to the original, in plain words.
-9. **Starter projects:** small guided ones, such as giving Link a tail, repainting a shop or making your own sword.
-10. **Lights:** place lamps, coloured lights and glowing windows in a room from Blender.
-11. **Set dressing:** place props around a scene and reuse them, instead of modelling everything into the level.
-12. **Particles:** your own fireflies, dust, falling leaves, sparks and magic effects, made with simple sliders.
-13. **Sounds:** replace footsteps, sword swings or music with your own recordings.
-14. **Game feel:** sliders for Link's speed, roll, gravity and turning, and optional screen shake and hit pause.
+9. **Lights:** place lamps, coloured lights and glowing windows in a room from Blender.
+10. **Set dressing:** place props around a scene and reuse them, instead of modelling everything into the level.
+11. **Particles:** your own fireflies, dust, falling leaves, sparks and magic effects, made with simple sliders.
+12. **Sounds:** replace footsteps, sword swings or music with your own recordings.
+13. **Game feel:** sliders for Link's speed, roll, gravity and turning, and optional screen shake and hit pause.
 
 ## Later
 
