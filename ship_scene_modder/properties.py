@@ -1,7 +1,5 @@
 """Blender scene settings for the 2Ship Scene Modder extension."""
 
-import json
-
 import bpy
 from bpy.props import (
     BoolProperty,
@@ -26,24 +24,31 @@ def is_static_import(settings):
     return (settings.asset_kind or "scene") in ("scene", "room", "object", "mesh")
 
 
+def asset_collection_name(item):
+    """The collection an asset is imported into."""
+    name = item.group
+    if item.kind == "room":
+        name += "_" + item.target_label
+    elif item.kind == "character" and item.target_label:
+        name += "_" + item.target_label.rsplit("/", 1)[-1]
+    elif item.kind == "mesh":
+        # The first path in the JSON list; the archive has thousands of meshes, so it isn't parsed.
+        first = item.display_lists.split('"', 2)
+        if len(first) == 3:
+            name += "_" + first[1].rsplit("/", 1)[-1]
+    return name + "_Visual"
+
+
 def apply_asset_selection(settings, _context=None):
     if not 0 <= settings.asset_active_index < len(settings.asset_items):
         return
     item = settings.asset_items[settings.asset_active_index]
-    display_lists = json.loads(item.display_lists)
     settings.scene_name = item.group
     settings.asset_kind = item.kind
     settings.asset_scope = item.scope
     settings.target_display_lists = item.display_lists
     settings.target_resource = item.target_label
-    collection_name = item.group
-    if item.kind == "room":
-        collection_name += "_" + item.target_label
-    elif item.kind == "character" and item.target_label:
-        collection_name += "_" + item.target_label.rsplit("/", 1)[-1]
-    elif item.kind == "mesh" and display_lists:
-        collection_name += "_" + display_lists[0].rsplit("/", 1)[-1]
-    settings.visual_collection_name = collection_name + "_Visual"
+    settings.visual_collection_name = asset_collection_name(item)
 
 
 def _asset_selection_update(settings, context):
@@ -110,6 +115,11 @@ class SHIP_SCENEMODDER_PG_Settings(PropertyGroup):
         name="Selected Asset",
         default=0,
         update=_asset_selection_update,
+    )
+    export_list_all: BoolProperty(
+        name="Show everything in the game",
+        description="Also list what you haven't imported into this file yet",
+        default=False,
     )
     target_resource: StringProperty(
         name="Target",

@@ -10,11 +10,43 @@ Made by proxicasper. Built with a lot of help from AI (Claude); see [How this wa
 > **You need your own copy of the game.** 2S2H builds `mm.o2r` from your own ROM. This extension reads that file and
 > never includes or downloads any game data.
 
-> **Beta (0.1).** Developed and tested on Linux with Blender 5.3. Windows, macOS and Blender 4.2 should work but
+> **Beta (0.2).** Developed and tested on Linux with Blender 5.3. Windows, macOS and Blender 4.2 should work but
 > haven't been tested yet; please report anything that breaks.
 
 *This is a fan-made community tool. It is not affiliated with or endorsed by Nintendo or the 2 Ship 2 Harkinian
 team. The Legend of Zelda and Majora's Mask are trademarks of Nintendo.*
+
+---
+
+## What it looks like
+
+The same game and the same models, with the optional effects of the
+[Artist Hub build](#the-artist-hub-build-of-2s2h) turned on. All of it happens live, in the game.
+
+**Shadows follow the sun through the day.**
+
+| Romani Ranch | Clock Town |
+|---|---|
+| <img src="docs/images/shadows-ranch.webp" alt="Romani Ranch from morning to sunset: the shadows of the gate and the cliffs sweep across the path" width="400"> | <img src="docs/images/shadows-clock-town.webp" alt="A straw awning in Clock Town, its shadow moving over the paving from morning to evening" width="400"> |
+
+**Godlight at different times of day.**
+
+| | |
+|---|---|
+| <img src="docs/images/beach-morning.jpg" alt="Zora Cape in the morning, seen from the shade of a cave" width="400"><br>Zora Cape, morning | <img src="docs/images/beach-evening.jpg" alt="Zora Cape at sunset, with the sun beside a cliff and Link's long shadow on the sand" width="400"><br>Zora Cape, sunset |
+| <img src="docs/images/ranch-evening.jpg" alt="Romani Ranch in the evening, with sunlight coming through the gate" width="400"><br>Romani Ranch, evening | <img src="docs/images/beach-night.jpg" alt="Zora Cape at night, in blue moonlight under the stars" width="400"><br>Zora Cape, night |
+| <img src="docs/images/clock-town-gate.jpg" alt="The sun straight ahead through the Clock Town gate" width="400"><br>Clock Town gate, afternoon | <img src="docs/images/mountain-village.jpg" alt="Mountain Village: a cabin and snowy trees with blue shadows on the snow" width="400"><br>Mountain Village, afternoon |
+
+<details>
+<summary><b>The new HUD and menu</b></summary>
+
+| | |
+|---|---|
+| <img src="docs/images/hud.jpg" alt="The HUD with plain, modern buttons and hearts" width="400"><br>Modern buttons and hearts | <img src="docs/images/pause-screen.jpg" alt="The pause screen with modern buttons" width="400"><br>The pause screen |
+| <img src="docs/images/menu-effects.jpg" alt="The Artist Hub menu, effects page" width="400"><br>Effects | <img src="docs/images/menu-colour.jpg" alt="The Artist Hub menu, colour page" width="400"><br>Colour |
+| <img src="docs/images/menu-title-cards.jpg" alt="The Artist Hub menu, title card fonts" width="400"><br>Title cards | <img src="docs/images/menu-hud.jpg" alt="The Artist Hub menu, HUD page" width="400"><br>HUD |
+
+</details>
 
 ---
 
@@ -106,10 +138,13 @@ MyMod/
 5. **Quads and n-gons are fine.** The game only draws triangles, so the export splits every face with more than three
    corners for you, the same way Blender's viewport shows it. Your mesh isn't changed. If you want to choose where a
    quad is split, triangulate it yourself first (*Face → Triangulate Faces*, `Ctrl+T`).
-6. Click **Export Mod (.o2r)**. The mod is written to `output/<project name>.o2r`, and with **Install into mods
+6. In the **Export** box, check **Replaces in the game**: that's what your edits will take the place of. The list shows
+   everything you've imported into this file, so if there's more than one, click the one you want to export. (**Show
+   everything in the game** lists the rest too, but something has to be imported before it can be replaced.)
+7. Click **Export Mod (.o2r)**. The mod is written to `output/<project name>.o2r`, and with **Install into mods
    folder** on (the default) it's also copied into the game's `mods/` folder. To write somewhere else, fill in
    **Output Mod .o2r**. A message tells you when the export worked and whether the mod is in the `mods/` folder.
-7. Start the game. Mods are read when the game starts, so restart it after exporting.
+8. Start the game. Mods are read when the game starts, so restart it after exporting.
 
 **Good to know about the `mods/` folder:** 2S2H loads `.o2r` files from `mods/` *and every folder inside it*. To set
 a mod aside, move it out of `mods/` completely, or turn it off in the game under **Settings → Mod Menu**. If two
@@ -325,10 +360,14 @@ and smoothly blended joints from your mods. It also adds an **Artist Hub** menu 
 - **Fonts:** your own fonts for title cards and dialogue, and your own title card banners.
 - **HUD:** the buttons of the controller you're using, in a plain modern look, modern hearts, and quick item switching.
   Choose the button that opens the item row under **Settings > Controls > Artist Hub Controls**.
-- **Your own HUD:** **Create HUD Folder** writes the buttons, hearts, items, numbers, clock and more as PNGs, sorted into
-  folders. Paint over any of them and keep its name, and the game shows your version right away.
+- **Your own HUD:** **Create HUD Folder** writes every picture on the HUD and the pause screen as a PNG, sorted into
+  folders. Paint over any of them and keep its name, and the game shows your version right away. Any size works, but keep
+  the proportions: for now, a picture with a different shape gets squashed or stretched to fit.
 - **Problem Log:** if the game stutters, `logs/Artist Hub.log` says when, where and why. It stays on your computer; please
-  attach it when you report a problem.
+  attach it when you report a problem. Playing in full screen is often smoother than in a window.
+
+The first start after an update shows a loading bar for a few seconds while your graphics card gets its shaders ready.
+Things the Artist Hub adds to the menu have a red **NEW** badge until you've opened them.
 
 All effects are off until you turn them on.
 

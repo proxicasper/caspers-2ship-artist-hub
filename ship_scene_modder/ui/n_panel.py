@@ -15,7 +15,7 @@ from ..operators.op_paint import normal_map_label, normal_map_material
 from ..operators.op_animation import animation_target, character_armature
 from ..operators.op_moving_bones import draw_bone_toggle, draw_resting_pose
 from ..paths import mods_folder, output_archive, preferences, project_folder
-from ..properties import is_full_scene, is_static_import
+from ..properties import asset_collection_name, is_full_scene, is_static_import
 
 
 def _draw_labeled_property(layout, settings, property_name: str, label: str):
@@ -113,6 +113,64 @@ class SHIP_SCENEMODDER_UL_assets(UIList):
                 if item.kind.upper() != category:
                     flags[index] &= ~self.bitflag_filter_item
         return flags, []
+
+
+class SHIP_SCENEMODDER_UL_export_targets(UIList):
+    """The same assets, for choosing what an export replaces: the ones in this file unless asked for all."""
+
+    def draw_item(self, _context, layout, _data, item, _icon, _active_data, _active_property):
+        imported = bpy.data.collections.get(asset_collection_name(item)) is not None
+        layout.label(text=item.label, icon="CHECKMARK" if imported else "BLANK1")
+
+    def draw_filter(self, _context, layout):
+        layout.prop(self, "filter_name", text="", icon="VIEWZOOM")
+
+    def filter_items(self, context, data, property_name):
+        items = getattr(data, property_name)
+        flags = bpy.types.UI_UL_list.filter_items_by_name(
+            self.filter_name, self.bitflag_filter_item, items, "label"
+        ) or [self.bitflag_filter_item] * len(items)
+        if not context.scene.ship_scene_modder.export_list_all:
+            imported = {collection.name for collection in bpy.data.collections}
+            for index, item in enumerate(items):
+                if flags[index] and asset_collection_name(item) not in imported:
+                    flags[index] &= ~self.bitflag_filter_item
+        return flags, []
+
+
+def _draw_export_target(layout, context, settings):
+    """What the export replaces in the game."""
+    name = settings.target_resource.rpartition("/")[2] or settings.scene_name
+    if settings.asset_kind in ("room", "mesh") and settings.scene_name:
+        name = f"{settings.scene_name}: {name}"
+    layout.label(text="Replaces in the game:")
+    imported = bpy.data.collections.get(
+        settings.visual_collection_name or f"{settings.scene_name.strip()}_Visual"
+    )
+    row = layout.row()
+    row.alert = imported is None
+    row.label(text=name, icon="RIGHTARROW_THIN" if imported is not None else "ERROR")
+    if settings.asset_items:
+        layout.template_list(
+            "SHIP_SCENEMODDER_UL_export_targets",
+            "ship_scene_modder_export_targets",
+            settings,
+            "asset_items",
+            settings,
+            "asset_active_index",
+            rows=3,
+            maxrows=7,
+        )
+        layout.prop(settings, "export_list_all")
+    else:
+        _draw_wrapped_text(layout, context, "Scan the archive to choose from a list.")
+    if imported is None:
+        _draw_wrapped_text(
+            layout,
+            context,
+            "This isn't in your file yet. Import it first, then edit it or build your own model "
+            "in its place.",
+        )
 
 
 class VIEW3D_PT_ship_scene_modder(Panel):
@@ -293,6 +351,7 @@ class VIEW3D_PT_ship_scene_modder(Panel):
 
         exports = layout.box()
         exports.label(text="Export", icon="EXPORT")
+        _draw_export_target(exports, context, settings)
         _draw_labeled_property(exports, settings, "output_o2r", "Output Mod .o2r (optional)")
         default_output = output_archive(context)
         if not settings.output_o2r.strip():
@@ -383,4 +442,4 @@ class VIEW3D_PT_ship_scene_modder(Panel):
             button.surface_type = surface_type
 
 
-CLASSES = (SHIP_SCENEMODDER_UL_assets, VIEW3D_PT_ship_scene_modder)
+CLASSES = (SHIP_SCENEMODDER_UL_assets, SHIP_SCENEMODDER_UL_export_targets, VIEW3D_PT_ship_scene_modder)

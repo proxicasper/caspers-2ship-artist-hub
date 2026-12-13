@@ -17,6 +17,24 @@ Helpful things to include, if you can:
 
 Don't worry if you can't provide all of it. Please don't attach `mm.o2r`, ROMs or mod archives containing game data.
 
+## Do you have a Mac?
+
+Then you could help a lot. The Artist Hub build of 2S2H draws through Metal on macOS. GitHub's computers can build that
+version for free, but nobody has been able to play it and look at it yet: this project was made without a Mac.
+
+If you'd like to try, these are the most useful things, and even one of them is a real help:
+
+- Start the Mac build and tell us whether it opens and plays.
+- Turn on a few things under **Artist Hub** (Bloom, Godlight and Cel Shading are good ones) and share a screenshot,
+  whether it looks right or wrong. Both tell us something.
+- If something breaks, note your Mac model and macOS version, and attach `logs/Artist Hub.log`.
+
+And if you know Metal, or would like to learn it, you're very welcome to take a piece of it on. The shaders are in the
+[engine repository](https://github.com/proxicasper/2ship2harkinian/tree/caspers-artist-hub), and questions are always
+fine. Until then, a feature that doesn't work on Metal simply stays off there, and everything else keeps working. Thank you!
+
+Windows players can help in the same way with DirectX 11.
+
 ## Suggesting features
 
 Ideas are welcome as issues. It helps to describe what you want to make (a model, a texture, a scene edit) rather than

@@ -3,6 +3,21 @@
 What Casper's 2Ship Artist Hub can do today, and what's planned. Items are roughly in the order they'll be worked on,
 but the order can change. Ideas and help are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
+## To do
+
+1. **Testing on Windows, macOS and Blender 4.2**, including normal maps, materials and effects on DirectX 11 and Metal, and
+   confirming the scene export path in the game. A Mac is the one thing this project doesn't have, so
+   [help from Mac owners](CONTRIBUTING.md#do-you-have-a-mac) is especially welcome.
+2. **Smoother play:** finding the last small stutters. The Problem Log now counts every late picture.
+
+## Later
+
+- HUD pictures of any shape: fit a picture with other proportions instead of squashing or stretching it.
+- "Curve" skeletons (the treasure-chest light beam and the Song of Time warp effect), and new moving bones on Epona.
+- Collision water boxes and camera data.
+- Viewport overlays for collision surface types.
+- Lowest priority for now: a jumping animation, and a modern jump button.
+
 ## Done
 
 - Scan `mm.o2r` and browse scenes, rooms, characters, objects and single meshes.
@@ -41,16 +56,7 @@ but the order can change. Ideas and help are welcome; see [CONTRIBUTING.md](CONT
 - A HUD page in the engine's Artist Hub menu: the HUD, pause screen and dialogue show the buttons of the controller you're
   using (Xbox, PlayStation, Nintendo or keyboard) and follow your own mapping, with your own pictures if you like; modern
   hearts; and quick item switching without opening the pause menu. Checked on Linux; waiting for testers.
-
-## Next
-
-1. **Testing on Windows, macOS and Blender 4.2**, including normal maps on DirectX 11 and Metal, and confirming the scene export path in the game.
-
-## Later
-
-- Longer draw distance: objects and characters that would be close enough to see stay visible instead of
-  disappearing, tuned so it stays fast.
-- "Curve" skeletons (the treasure-chest light beam and the Song of Time warp effect), and new moving bones on Epona.
-- Collision water boxes and camera data.
-- Viewport overlays for collision surface types.
-- Lowest priority for now: a jumping animation, and a modern jump button.
+- The HUD folder: every picture on the HUD and the pause screen as a file you can paint over, with each pause page as one
+  whole picture.
+- Choosing what an export replaces from the same list you import from.
+- NEW badges in the game's menu for what the Artist Hub adds, and a loading bar while shaders are built.
