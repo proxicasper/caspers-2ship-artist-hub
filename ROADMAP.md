@@ -33,18 +33,23 @@ but the order can change. Ideas and help are welcome; see [CONTRIBUTING.md](CONT
   engine. Verified in the game.
 - Scene visual and collision export.
 - Project folders, a progress bar while importing, and an export confirmation.
-
 - Blender materials in the game: normal maps, metal, roughness, glow, procedural textures, toon shading and most other
   shader nodes, on game textures and brand-new materials. In the Artist Hub engine and the extension; waiting for
   testers.
-- Optional effects in the engine: bloom, ambient occlusion, haze, colour grading and cel shading, each with its own
-  in-game switch. Checked on Linux; DirectX 11 and Metal are waiting for testers.
+- Optional effects in the engine: bloom, ambient occlusion, haze, colour grading, cel shading, a modern sky and godlight
+  (beams of sunlight past trees and buildings), each with its own in-game switch. Checked on Linux; DirectX 11 and Metal are waiting for testers.
 
 ## Next
 
 1. **Testing on Windows, macOS and Blender 4.2**, including normal maps on DirectX 11 and Metal, and confirming the scene export path in the game.
 
-2. **Godlight:** shafts of sunlight streaming past buildings, trees and clouds, as an optional engine effect.
+2. **Your controller's buttons on the HUD:** the HUD shows the buttons of whichever controller you have plugged in
+   (Xbox, PlayStation, Nintendo and so on) instead of the N64's, switches when you change controllers, and follows your
+   own button mapping: if you move an action to another button, that button is the one shown. The buttons get a plain,
+   modern look: flat circles with a clear letter or symbol.
+
+3. **Quick item switching:** hold a button to bring up a row of your items without opening the pause menu, move along it
+   with the stick, and let go to equip the one you're on, as in *Breath of the Wild*.
 
 ## Later
 

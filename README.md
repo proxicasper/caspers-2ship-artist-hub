@@ -319,7 +319,7 @@ What's planned is in the [roadmap](ROADMAP.md).
 An optional, complete 2S2H that can show things the standard one can't: Blender materials, new moving bones
 and smoothly blended joints from your mods. It also adds an **Artist Hub** menu with:
 
-- **Effects:** bloom, ambient occlusion, distance haze and a modern sky.
+- **Effects:** bloom, ambient occlusion, distance haze, godlight (sunbeams) and a modern sky.
 - **Shading:** cel shading, and how shiny mod materials are.
 - **Colour:** presets, light and colour sliders, and a colour mixer.
 - **Fonts:** your own fonts for title cards and dialogue, and your own title card banners.
