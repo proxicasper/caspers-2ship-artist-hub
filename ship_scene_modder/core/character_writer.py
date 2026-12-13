@@ -100,7 +100,8 @@ class RebuildResult:
 def material_key(material: dict, uv_mode) -> tuple:
     """Key that identifies the render state a parsed face was drawn with."""
     return (
-        material.get("texture_path"),
+        # The texture on a runtime segment is only a preview; the game picks it.
+        material.get("texture_path") if material.get("segment") is None else None,
         material.get("palette_path"),
         material.get("palette_index", 0),
         bool(material.get("uses_vertex_colors", True)),

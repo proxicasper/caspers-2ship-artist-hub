@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from typing import Any, Dict, Iterable, Optional, Tuple
 
 from .crc64 import crc64
+from .segment_textures import SEGMENT_TEXTURES
 from .uv_mapping import TEXGEN_LINEAR, TEXGEN_NONE, TEXGEN_SPHERE, make_mode, mode_key
 
 
@@ -54,8 +55,18 @@ def segment_texture_candidates(
     """Return the object's textures a runtime segment can show, default first.
 
     Segment 0x08 holds eye textures and 0x09 mouth textures (expressions);
-    the default is the one named Open (eyes) or Closed (mouth).
+    the default is the one named Open (eyes) or Closed (mouth). Textures whose names
+    don't say it come from SEGMENT_TEXTURES.
     """
+    names = list(names)
+    folders = {}
+    for name in names:
+        folders.setdefault(name.rpartition("/")[0], set()).add(name)
+    for folder, inside in folders.items():
+        known = SEGMENT_TEXTURES.get(folder.rpartition("/")[2], {}).get(segment, ())
+        found = [f"{folder}/{texture}" for texture in known if f"{folder}/{texture}" in inside]
+        if found:
+            return found
     hints = SEGMENT_TEXTURE_HINTS.get(segment)
     if hints is None:
         return []
@@ -74,6 +85,7 @@ def segment_texture_candidates(
         found.append(name)
     found.sort(key=lambda name: (
         not any(word in name.rsplit("/", 1)[-1].lower() for word in preferred),
+        "half" in name.rsplit("/", 1)[-1].lower(),
         name,
     ))
     return found

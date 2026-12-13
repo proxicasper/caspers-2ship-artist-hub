@@ -40,6 +40,7 @@ from ship_scene_modder.core.character_writer import (
     Triangle,
     display_list_sections,
     is_new_material,
+    material_key,
     new_material_key,
     virtual_texture_size,
     limb_matrix_ref,
@@ -52,7 +53,11 @@ from ship_scene_modder.core.character_writer import (
 from ship_scene_modder.core.bone_helpers import two_strongest
 from ship_scene_modder.core.crc64 import crc64
 from ship_scene_modder.core.material_map import pack_emission, pack_material_map, scale_normals
-from ship_scene_modder.core.f3d_parser import VERTEX_DATA_OFFSET, VERTEX_RECORD
+from ship_scene_modder.core.f3d_parser import (
+    VERTEX_DATA_OFFSET,
+    VERTEX_RECORD,
+    segment_texture_candidates,
+)
 from ship_scene_modder.core.animation_pose import frame_pose
 from ship_scene_modder.core.skeleton_parser import Skeleton, SkeletonLimb, parse_animation
 from ship_scene_modder.core.character_parts import (
@@ -828,7 +833,8 @@ class ReferencePipelineTests(unittest.TestCase):
     def test_player_skeleton_uses_shared_idle_animation(self):
         animation_path = "objects/gameplay_keep/gPlayerAnim_Link_m_wait"
         data_path = "misc/link_animetion/test_idle_Data"
-        frame_values = (10, 20, 30, 0, 0, 0, 16384, 0, 0, 0)
+        # Root position, 21 rotations, then the face.
+        frame_values = (10, 20, 30, 0, 0, 0, 16384, 0, 0, 0) + (0,) * 57
         archive = {
             animation_path: _resource_file(
                 b"MNAO",
@@ -837,7 +843,7 @@ class ReferencePipelineTests(unittest.TestCase):
             ),
             data_path: _resource_file(
                 b"MAPO",
-                struct.pack("<I10h", len(frame_values), *frame_values),
+                struct.pack("<I67h", len(frame_values), *frame_values),
             ),
         }
         skeleton = Skeleton(
@@ -847,17 +853,29 @@ class ReferencePipelineTests(unittest.TestCase):
             limbs=(
                 SkeletonLimb("root", 2, (0, 0, 0), 1, 0xFF, ()),
                 SkeletonLimb("arm", 2, (0, 10, 0), 0xFF, 0xFF, ()),
-            ),
-            parents=(None, 0),
+            ) + (SkeletonLimb("other", 2, (0, 0, 0), 0xFF, 0xFF, ()),) * 19,
+            parents=(None,) + (0,) * 20,
         )
 
-        rest_pose = parse_skeleton_rest_pose(
-            archive, skeleton, "objects/object_link_child/"
-        )
+        for form in ("child", "nuts", "boy", "goron", "zora"):
+            rest_pose = parse_skeleton_rest_pose(
+                archive, skeleton, f"objects/object_link_{form}/"
+            )
 
-        self.assertEqual(rest_pose[0], (10.0, 20.0, 30.0))
-        self.assertEqual(rest_pose[1], (0.0, 0.0, 0.0))
-        self.assertAlmostEqual(rest_pose[2][0], math.pi / 2)
+            self.assertEqual(rest_pose[0], (10.0, 20.0, 30.0))
+            self.assertEqual(rest_pose[1], (0.0, 0.0, 0.0))
+            self.assertAlmostEqual(rest_pose[2][0], math.pi / 2)
+
+    def test_segment_textures_come_from_the_table_when_names_do_not_tell(self):
+        folder = "objects/object_ah/object_ah_Tex_00"
+        names = [folder + suffix for suffix in ("0000", "8570", "7570", "6D70", "7D70")]
+        self.assertEqual(
+            segment_texture_candidates(names, 0x08),
+            [folder + suffix for suffix in ("6D70", "7570", "7D70", "8570")],
+        )
+        # An expression is only a preview, so it never counts as an edit.
+        open_eyes = {"texture_path": "a", "segment": 8}
+        self.assertEqual(material_key(open_eyes, None), material_key({"segment": 8}, None))
 
     def test_tpose_retargets_limbs_using_parent_links(self):
         limbs = [

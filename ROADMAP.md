@@ -8,7 +8,9 @@ but the order can change. Ideas and help are welcome; see [CONTRIBUTING.md](CONT
 1. **Testing on Windows, macOS and Blender 4.2**, including normal maps, materials and effects on DirectX 11 and Metal, and
    confirming the scene export path in the game. A Mac is the one thing this project doesn't have, so
    [help from Mac owners](CONTRIBUTING.md#do-you-have-a-mac) is especially welcome.
-2. **Smoother play:** finding the last small stutters. The Problem Log now counts every late picture.
+2. **Swapping models:** exporting one character or object in another's place, for example Human Link instead of Deku Link,
+   by picking it from the export list.
+3. **Smoother play:** finding the last small stutters. The Problem Log now counts every late picture.
 
 ## Later
 
@@ -58,5 +60,5 @@ but the order can change. Ideas and help are welcome; see [CONTRIBUTING.md](CONT
   hearts; and quick item switching without opening the pause menu. Checked on Linux; waiting for testers.
 - The HUD folder: every picture on the HUD and the pause screen as a file you can paint over, with each pause page as one
   whole picture.
-- Choosing what an export replaces from the same list you import from.
+- A searchable list in the Export box that shows what your edits replace.
 - NEW badges in the game's menu for what the Artist Hub adds, and a loading bar while shaders are built.

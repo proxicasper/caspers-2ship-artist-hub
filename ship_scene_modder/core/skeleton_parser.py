@@ -5,6 +5,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Optional
 
+from .tpose_retarget import Limb, upright_score
+
 
 OTR_HEADER_SIZE = 0x40
 SKELETON_MAGIC = b"LKSO"
@@ -500,6 +502,49 @@ def list_animations(archive: Any, object_prefix: str, limb_count: int) -> list[s
     return sorted(found)
 
 
+# Idle animations for characters that have none in their own object: the game plays shared
+# ones on them. (limb count, animation)
+_PLAYER_IDLE = (21, "objects/gameplay_keep/gPlayerAnim_Link_m_wait")
+_TOWNSFOLK_IDLE = (15, "objects/object_os_anime/object_os_anime_Anim_001EE0")
+SHARED_IDLES = {
+    "object_link_child": _PLAYER_IDLE,
+    "object_link_nuts": _PLAYER_IDLE,
+    "object_link_boy": _PLAYER_IDLE,
+    "object_link_goron": _PLAYER_IDLE,
+    "object_link_zora": _PLAYER_IDLE,
+    "object_test3": _PLAYER_IDLE,  # Kafei
+    "object_ahg": _TOWNSFOLK_IDLE,
+    "object_bob": _TOWNSFOLK_IDLE,
+    "object_cne": _TOWNSFOLK_IDLE,
+    "object_sth": _TOWNSFOLK_IDLE,
+}
+
+
+def _first_frame(archive: Any, path: str, limb_count: int):
+    """Root translation and limb rotations of a player or normal animation's first frame."""
+    if animation_type(_read_entry(archive, path)) == ANIMATION_LINK:
+        frame = parse_player_animation_frame(archive, path, limb_count, frame_index=0)
+        return frame.root_translation, frame.rotations
+    return parse_animation(archive, path, limb_count).frames[0]
+
+
+def _uprightness(skeleton: Skeleton, rotations) -> float:
+    """How upright a pose stands, 1 at best; 0 when the bones' names don't tell."""
+    if len(rotations) != len(skeleton.limbs):
+        return -1.0
+    scale = 3.141592653589793 / 32768.0
+    limbs = [
+        Limb(
+            limb.resource_path.rsplit("/", 1)[-1],
+            -1 if parent is None else parent,
+            (0, 0, 0) if parent is None else limb.translation,
+            euler=tuple(value * scale for value in rotation),
+        )
+        for limb, parent, rotation in zip(skeleton.limbs, skeleton.parents, rotations)
+    ]
+    return round(upright_score(limbs, "XYZ"), 3)
+
+
 def parse_skeleton_rest_pose(
     archive: Any,
     skeleton: Skeleton,
@@ -523,34 +568,40 @@ def parse_skeleton_rest_pose(
         ):
             animation_entries.append((path, data))
 
-    # Candidates, best first: the object's idle animations, the shared Link idle for the
-    # player objects, then any other animation of the object.
-    candidates = [path for path, _data in animation_entries if "IdleAnim" in path]
+    # Candidates, best first: the object's idle animations, the shared idle for objects that
+    # have none, then the object's other animations; the one starting most upright first.
+    def upright_first(paths):
+        scored = []
+        for path in sorted(paths):
+            try:
+                root, rotations = _first_frame(archive, path, len(skeleton.limbs))
+            except (ValueError, struct.error):
+                continue
+            # A root below the ground hangs from something (a tied-up monkey).
+            scored.append((-_uprightness(skeleton, rotations), root[1] <= 0, path))
+        return [path for *_score, path in sorted(scored)]
+
+    own = [path for path, _data in animation_entries]
+    candidates = upright_first(path for path in own if "IdleAnim" in path)
     shared_idle = None
-    if object_prefix in {"objects/object_link_child/", "objects/object_link_nuts/"} and not candidates:
-        shared_idle = "objects/gameplay_keep/gPlayerAnim_Link_m_wait"
+    shared_limbs, shared_path = SHARED_IDLES.get(object_prefix.split("/")[1], (0, ""))
+    if len(skeleton.limbs) == shared_limbs and not candidates:
+        shared_idle = shared_path
         if _read_entry(archive, shared_idle) is None:
-            raise ValueError(f"Missing shared Link idle animation resource: {shared_idle}")
+            raise ValueError(f"Missing shared idle animation resource: {shared_idle}")
         candidates.append(shared_idle)
-    candidates += sorted(path for path, _data in animation_entries if path not in candidates)
+    else:
+        candidates += upright_first(path for path in own if path not in candidates)
 
     anim_frame = None
     for anim_path in candidates:
         try:
-            # Player and normal animations alike; the first that fits the skeleton wins.
-            if animation_type(_read_entry(archive, anim_path)) == ANIMATION_LINK:
-                anim_frame = parse_player_animation_frame(
-                    archive, anim_path, len(skeleton.limbs), frame_index=0
-                )
-                root_translation, rotations = anim_frame.root_translation, anim_frame.rotations
-            else:
-                root_translation, rotations = parse_animation(
-                    archive, anim_path, len(skeleton.limbs)
-                ).frames[0]
+            # The first that fits the skeleton wins.
+            root_translation, rotations = _first_frame(archive, anim_path, len(skeleton.limbs))
         except (ValueError, struct.error) as exc:
             if anim_path == shared_idle:
                 raise ValueError(
-                    f"Could not parse shared Link idle animation {anim_path}: {exc}"
+                    f"Could not parse shared idle animation {anim_path}: {exc}"
                 ) from exc
             continue
         anim_frame = True

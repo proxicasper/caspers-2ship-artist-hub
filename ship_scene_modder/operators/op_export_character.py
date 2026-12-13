@@ -286,7 +286,7 @@ def _material_info(material, new_textures=None):
     segment = int(material.get("ship_segment", -1))
     width, height = (list(material.get("ship_texture_size", [0, 0])) + [0, 0])[:2]
     key = (
-        material.get("ship_texture_path") or None,
+        (material.get("ship_texture_path") or None) if segment < 0 else None,
         material.get("ship_palette_path") or None,
         int(material.get("ship_palette_index", 0)),
         bool(material.get("ship_uses_vertex_colors", True)),

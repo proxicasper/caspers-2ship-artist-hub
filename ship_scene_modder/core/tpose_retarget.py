@@ -484,7 +484,8 @@ def tpose(
       * pelvis/torso/waist: chain direction straight up/down; lateral axis (left minus right shoulder or thigh,
         from body_axis_hints) along +X.
       * neck: up, with its most-forward local axis twisted to +Z.
-      * head: level and square: most-forward local axis along +Z, most-lateral along +X.
+      * head: level and square, starting from how the idle pose holds it: most-forward local axis along +Z,
+        most-lateral along +X.
       * upper arm/forearm: along +X/-X; upper leg/shin: straight down; each untwisted so its most-forward local
         axis points along +Z.
       * foot: squared on its own axes, long axis (nearest the toes) along +Z and height axis straight down,
@@ -574,6 +575,9 @@ def tpose(
                 )
             body_yaw_degrees[index] = _yaw_of(before, rotations[index], lateral_local[index])
         elif role == "head":
+            # Characters hold their head roughly level while idling, whatever their back does,
+            # so the idle pose (not the straightened neck) tells which side of it is up.
+            rotations[index] = mm(turn, idle_rotations[index])
             forward_axis = _snap_axis(rotations[index], _FORWARD)
             if forward_axis is not None:
                 aligned = _align_two(rotations[index], forward_axis, _FORWARD)
