@@ -25,7 +25,7 @@ Rules (see core/character_writer.py for the display-list side):
 import json
 
 import bpy
-from mathutils import Matrix, Vector
+from mathutils import Color, Matrix, Vector
 
 from ..core.character_writer import (
     Corner,
@@ -47,6 +47,7 @@ from .op_moving_bones import blob_resource, moving_bone_modifications, moving_bo
 from .op_export_skin import SkinPartExport
 from ..core.crc64 import crc64
 from ..core.f3d_parser import parse_scene
+from ..core.node_shader import output_node
 from .op_import_scene import SHARED_FOLDERS
 from ..core.skeleton_parser import limb_with_translation
 from ..core.tex_codec import encode_new_texture
@@ -168,43 +169,73 @@ def _game_direction(vector):
     return Vector((vector.x, vector.z, -vector.y))
 
 
-def material_image(material):
-    """The image feeding a material's Base Color, if any."""
-    if material is None or not material.use_nodes or material.node_tree is None:
-        return None
-    shader = next(
-        (node for node in material.node_tree.nodes if node.type == "BSDF_PRINCIPLED"), None
-    )
-    pending = [link.from_node for link in shader.inputs["Base Color"].links] if shader else []
+def _images_towards(tree, socket):
+    """Image nodes feeding a socket, nearest first, with the input each one is connected to."""
+    pending = [socket]
     seen = set()
     while pending:
-        node = pending.pop()
-        if node.as_pointer() in seen:
+        target = pending.pop(0)
+        for link in target.links:
+            node = link.from_node
+            if node.type == "TEX_IMAGE" and node.image is not None:
+                yield node.image, target
+            if node.as_pointer() not in seen:
+                seen.add(node.as_pointer())
+                pending.extend(node.inputs)
+
+
+def material_image(material):
+    """The image that shows a material's colours, if any: what its Base Color uses, or for a
+    material built from other nodes, the likeliest one."""
+    if material is None or not material.use_nodes or material.node_tree is None:
+        return None
+    tree = material.node_tree
+    shader = next((node for node in tree.nodes if node.type == "BSDF_PRINCIPLED"), None)
+    if shader is not None:
+        return next((image for image, _socket in _images_towards(tree, shader.inputs["Base Color"])), None)
+    output = output_node(tree)
+    best, best_score = None, 0
+    for image, socket in _images_towards(tree, output.inputs["Surface"]) if output is not None else ():
+        if image.colorspace_settings.name != "sRGB" or image.get("ship_normal_for"):
             continue
-        seen.add(node.as_pointer())
-        if node.type == "TEX_IMAGE" and node.image is not None:
-            return node.image
-        for socket in node.inputs:
-            pending.extend(link.from_node for link in socket.links)
-    return None
+        name = socket.name.lower()
+        score = 1 + (socket.type == "RGBA") + 2 * any(word in name for word in ("base", "albedo", "diffuse"))
+        if score > best_score:
+            best, best_score = image, score
+    return best
 
 
 def is_new_image_material(material):
-    """True for a brand-new (non-game) material: it has no imported game texture."""
-    return (
-        material is not None
-        and "ship_uv_mode" not in material
-        and not material.get("ship_texture_path")
-    )
+    """True for a brand-new material: it wasn't imported from the game."""
+    return material is not None and "ship_uv_mode" not in material and "ship_texture_path" not in material
 
 
-def new_texture_path(folder, image):
-    """Resource path a new material's image is exported to (its normal map adds _nrm)."""
-    return f"{folder}/shipTex_{crc64(image.name):016X}"
+def new_texture_path(folder, material):
+    """Resource path of a new material's texture. Its maps and nodes are named after it, so every
+    material has its own, even when two of them use the same image."""
+    return f"{folder}/shipTex_{crc64(material.name):016X}"
+
+
+def material_texture_path(material, folder):
+    """Resource path of a material's texture in the game, or "" if it has none."""
+    if is_new_image_material(material):
+        return new_texture_path(folder, material)
+    return material.get("ship_texture_path") or ""
+
+
+def _flat_color(material):
+    """(r, g, b) bytes for a new material without an image."""
+    shader = next(
+        (node for node in material.node_tree.nodes if node.type == "BSDF_PRINCIPLED"), None
+    ) if material.use_nodes and material.node_tree is not None else None
+    if shader is None:
+        return 255, 255, 255
+    color = Color(shader.inputs["Base Color"].default_value[:3]).from_scene_linear_to_srgb()
+    return tuple(max(0, min(255, round(channel * 255))) for channel in color)
 
 
 class NewTextures:
-    """Images used by new (non-game) materials, each written as its own texture."""
+    """Textures of new (non-game) materials: their image, or a plain colour."""
 
     def __init__(self, scene, folder=None):
         self.folder = folder or f"objects/{scene}"
@@ -213,27 +244,28 @@ class NewTextures:
     def add(self, material):
         image = material_image(material)
         if image is None:
-            raise ValueError(
-                f"Material {material.name!r} is new but has no image on its Base Color; "
-                "connect an Image Texture (or use New Image Material)"
-            )
-        width, height = int(image.size[0]), int(image.size[1])
-        if width <= 0 or height <= 0:
-            raise ValueError(f"Image {image.name!r} of material {material.name!r} has no pixels")
-        path = new_texture_path(self.folder, image)
-        self.images[path] = (image, virtual_texture_size(width, height))
+            source, size = _flat_color(material), (32, 32)
+        else:
+            source, size = image, (int(image.size[0]), int(image.size[1]))
+        if min(size) <= 0:
+            raise ValueError(f"Image {image.name!r} of material {material.name!r} has no pixels; is its file missing?")
+        path = new_texture_path(self.folder, material)
+        self.images[path] = (source, virtual_texture_size(*size))
         return path, self.images[path][1]
 
     def sizes(self):
-        return {path: size for path, (_image, size) in self.images.items()}
+        return {path: size for path, (_source, size) in self.images.items()}
 
     def resources(self, used):
         from .op_paint import image_rgba
 
         result = {}
         for path in sorted(used):
-            image, (load_width, load_height) = self.images[path]
-            width, height, rgba = image_rgba(image)
+            source, (load_width, load_height) = self.images[path]
+            if isinstance(source, tuple):
+                width, height, rgba = 32, 32, bytes((*source, 255)) * (32 * 32)
+            else:
+                width, height, rgba = image_rgba(source)
             result[path] = encode_new_texture(load_width, load_height, width, height, rgba)
         return result
 

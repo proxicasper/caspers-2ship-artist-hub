@@ -53,13 +53,14 @@ def channel_image(material, channel):
 
 
 def has_material_map(material):
-    """True once Add Material Map was used, or an image is connected to one of the channels.
-    Sliders alone don't count: Blender starts every material at a roughness of 0.5."""
+    """True once Add Material Map was used, an image is connected to one of the channels, or a
+    slider was moved from where Blender starts it (roughness 0.5, no metal, no glow)."""
     shader = principled(material)
     if shader is None:
         return False
     return bool(material.get("ship_material_map")) or occlusion_node(material) is not None or any(
-        shader.inputs[socket].links for _label, socket, _text in CHANNELS.values() if socket
+        shader.inputs[socket].links or abs(shader.inputs[socket].default_value - start) > 1e-4
+        for socket, start in (("Metallic", 0.0), ("Roughness", 0.5), ("Emission Strength", 0.0))
     )
 
 
@@ -172,7 +173,7 @@ class SHIP_SCENEMODDER_OT_add_material_map(Operator):
         if node is not None and not color.links:
             material.node_tree.links.new(node.outputs["Color"], color)
         material["ship_material_map"] = True
-        context.scene.ship_scene_modder.export_material_maps = True
+        context.scene.ship_scene_modder.export_materials = True
         notes = map_notes(material, "material map")
         self.report(
             {"WARNING"} if notes else {"INFO"},

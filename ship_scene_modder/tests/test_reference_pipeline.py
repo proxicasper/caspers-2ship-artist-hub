@@ -1,6 +1,7 @@
 import math
 import struct
 import tempfile
+import types
 import unittest
 from collections import Counter
 from pathlib import Path
@@ -33,6 +34,7 @@ from ship_scene_modder.core import (
     parse_skeleton_rest_pose,
     write_back_scene,
 )
+from ship_scene_modder.core import f3d_writer
 from ship_scene_modder.core.asset_catalog import scan_archive_assets
 from ship_scene_modder.core.character_writer import (
     Corner,
@@ -51,6 +53,7 @@ from ship_scene_modder.core.character_writer import (
 from ship_scene_modder.core.bone_helpers import two_strongest
 from ship_scene_modder.core.crc64 import crc64
 from ship_scene_modder.core.material_map import pack_material_map
+from ship_scene_modder.core.node_shader import NodeShader, NodeShaderError, noise_offset, node_resource
 from ship_scene_modder.core.f3d_parser import VERTEX_DATA_OFFSET, VERTEX_RECORD
 from ship_scene_modder.core.animation_pose import frame_pose
 from ship_scene_modder.core.skeleton_parser import Skeleton, SkeletonLimb, parse_animation
@@ -426,6 +429,36 @@ def _plane(a, b, c):
     return quantized, distance
 
 
+class FakeTree:
+    """Just enough of a Blender node tree for core/node_shader.py."""
+
+    animation_data = None
+
+    def __init__(self):
+        self.nodes = []
+
+    def add(self, kind, name, outputs, inputs, label="", **settings):
+        def socket(name, kind, value=None):
+            return types.SimpleNamespace(
+                name=name, identifier=name, type=kind, default_value=value, links=[], is_output=False
+            )
+
+        node = types.SimpleNamespace(
+            type=kind, name=name, label=label, mute=False, bl_label=kind, node_tree=None,
+            inputs=[socket(key, *value) for key, value in inputs.items()],
+            outputs=[socket(*text.split(":")) for text in outputs], **settings,
+        )
+        self.nodes.append(node)
+        return node
+
+    @staticmethod
+    def link(source, output, target, name):
+        made = types.SimpleNamespace(
+            from_node=source, from_socket=next(s for s in source.outputs if s.name == output)
+        )
+        next(s for s in target.inputs if s.name == name).links.append(made)
+
+
 class ReferencePipelineTests(unittest.TestCase):
     def setUp(self):
         self.scene, self.archive = _make_display_list_fixture()
@@ -494,6 +527,62 @@ class ReferencePipelineTests(unittest.TestCase):
         self.assertEqual(list(data[1:16:4]), [0, 255, 255, 255])
         self.assertEqual(list(data[2:16:4]), [0, 64, 191, 255])
         self.assertEqual(data[2:16:4], data[18::4])
+
+    def test_far_uvs_of_new_materials_move_by_whole_repeats(self):
+        move = f3d_writer._repeating_uvs_in_range
+        near = [(0, 0), (32767, 10), (5, -32767)]
+        self.assertEqual(move(near, 32, 32), near)
+        far = [(40000, 0), (41000, 32), (40500, 64)]
+        moved = move(far, 32, 32)
+        self.assertTrue(all(abs(u) <= 32767 for u, _v in moved))
+        self.assertEqual([(a[0] - b[0]) % 1024 for a, b in zip(far, moved)], [0, 0, 0])
+        self.assertIsNone(move([(-40000, 0), (40000, 0), (0, 0)], 32, 32))
+
+    def test_node_shader_translates_a_material(self):
+        tree = FakeTree()
+        noise = tree.add("TEX_NOISE", "Noise", ["Fac:VALUE"], {
+            "Vector": ("VECTOR", (0.0, 0.0, 0.0)), "Scale": ("VALUE", 5.0), "Detail": ("VALUE", 2.0),
+            "Roughness": ("VALUE", 0.5), "Lacunarity": ("VALUE", 2.0), "Distortion": ("VALUE", 0.0),
+        }, noise_dimensions="3D", noise_type="FBM", normalize=True)
+        glow = tree.add("EMISSION", "Emission", ["Emission:SHADER"], {
+            "Color": ("RGBA", (1.0, 0.5, 0.0, 1.0)), "Strength": ("VALUE", 1.0),
+        })
+        output = tree.add("OUTPUT_MATERIAL", "Output", [], {"Surface": ("SHADER", None)})
+        tree.link(noise, "Fac", glow, "Strength")
+        tree.link(glow, "Emission", output, "Surface")
+        code = NodeShader(tree).program()
+        self.assertIn("ndNoise(", code)
+        self.assertIn("nodeLit = 0.0;", code)
+        self.assertNotIn("nodeColor", code)  # nothing here is lit
+        resource = node_resource(code, [("objects/a/shipNode_1", "clamp")]).decode()
+        self.assertTrue(resource.startswith("SHIPNODES 1\nimage objects/a/shipNode_1 clamp\n---\n"))
+        # The engine refuses anything but plain statements.
+        self.assertFalse(set(code) - set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_ \n.,;()+-*/<>=?:!&|"))
+
+    def test_node_shader_names_the_node_it_cannot_show(self):
+        tree = FakeTree()
+        hair = tree.add("BSDF_HAIR", "My hair", ["BSDF:SHADER"], {})
+        output = tree.add("OUTPUT_MATERIAL", "Output", [], {"Surface": ("SHADER", None)})
+        tree.link(hair, "BSDF", output, "Surface")
+        with self.assertRaisesRegex(NodeShaderError, "My hair"):
+            NodeShader(tree).program()
+
+    def test_node_shader_gives_named_nodes_the_games_sun(self):
+        tree = FakeTree()
+        sun = tree.add("COMBXYZ", "Combine XYZ", ["Vector:VECTOR"], {}, label="Sun Direction")
+        glow = tree.add("EMISSION", "Emission", ["Emission:SHADER"], {
+            "Color": ("RGBA", (1.0, 1.0, 1.0, 1.0)), "Strength": ("VALUE", 1.0),
+        })
+        output = tree.add("OUTPUT_MATERIAL", "Output", [], {"Surface": ("SHADER", None)})
+        tree.link(sun, "Vector", glow, "Color")
+        tree.link(glow, "Emission", output, "Surface")
+        self.assertIn("nodeSun", NodeShader(tree).program())
+
+    def test_noise_offsets_match_blender(self):
+        values = [float(v) for v in noise_offset(0, 3)[len("float4("):-1].split(", ")]
+        self.assertEqual(values[3], 0.0)
+        self.assertTrue(all(100.0 <= v <= 200.0 for v in values[:3]))
+        self.assertNotEqual(noise_offset(0, 3), noise_offset(1, 3))
 
     def test_stage3_rgba32_resource_layout(self):
         pixels = bytes((0, 64, 128, 255, 255, 192, 32, 255))

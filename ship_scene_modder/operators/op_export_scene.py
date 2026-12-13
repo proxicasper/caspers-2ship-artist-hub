@@ -1,4 +1,4 @@
-"""Export visual meshes, collision, and paired RGBA32 normal and material maps."""
+"""Export visual meshes, collision, textures and materials."""
 
 import json
 import math
@@ -23,16 +23,10 @@ from ..paths import PROTECTED_ARCHIVES, game_archive, mods_folder
 from ..properties import is_full_scene, is_static_import
 from ..paths import output_archive as chosen_output_archive
 from ..core.skeleton_parser import parse_object_skeleton
-from .op_export_character import (
-    NewTextures,
-    character_modifications,
-    is_new_image_material,
-    material_image,
-    new_texture_path,
-)
+from .op_export_character import NewTextures, character_modifications, is_new_image_material
 from ..core.tex_codec import encode_rgba32_resource
 from .op_animation import animation_modifications
-from .op_material_map import packed_material_map
+from .op_nodes import material_modifications
 from .op_paint import image_rgba, painted_texture_modifications
 
 
@@ -105,21 +99,16 @@ def _visual_mesh_inputs(context, scene_data, scene, collection_name=None):
 
 
 def _new_scene_materials(context, scene, collection_name=None, resource_folder="scenes/nonmq"):
-    """Brand-new image materials in a scene, room or object's visual collection.
+    """Brand-new materials in a scene, room or object's visual collection.
 
     Returns ``(NewTextures, {material name: (texture path, width, height)})``. Game
-    materials (they carry ``ship_texture_path``) and materials without an image are left out.
+    materials (they carry ``ship_texture_path``) are left out.
     """
     textures = NewTextures(scene, folder=f"{resource_folder}/{scene}")
     mapping = {}
     for obj in _collection_meshes(context, collection_name or f"{scene}_Visual"):
         for material in obj.data.materials:
-            if (
-                material is None
-                or material.name in mapping
-                or "ship_texture_path" in material
-                or material_image(material) is None
-            ):
+            if material is None or material.name in mapping or not is_new_image_material(material):
                 continue
             path, (width, height) = textures.add(material)
             mapping[material.name] = (path, width, height)
@@ -254,59 +243,20 @@ def _image_rgba_bytes(image, flip_green):
     return width, height, rgba
 
 
-def _texture_map_modifications(scene, collection_name, resource_folder, kind, suffix, pack):
-    """One `<texture><suffix>` resource for every material that `pack` returns data for."""
-    collection_name = collection_name or f"{scene}_Visual"
-    collection = bpy.data.collections.get(collection_name)
-    if collection is None:
-        raise ValueError(f"Collection {collection_name!r} is required to export {kind}s")
-    resources = {}
-    seen = set()
-    for obj in collection.all_objects:
-        if obj.type != "MESH":
-            continue
-        for material in obj.data.materials:
-            if material is None or material.as_pointer() in seen:
-                continue
-            seen.add(material.as_pointer())
-            packed = pack(material)
-            if packed is None:
-                continue
-            diffuse_path = material.get("ship_texture_path")
-            if not diffuse_path and is_new_image_material(material):
-                # A brand-new material: its image is exported as shipTex_<hash>, and the
-                # engine finds its maps next to it, such as shipTex_<hash>_nrm.
-                diffuse = material_image(material)
-                if diffuse is not None and not diffuse.get("ship_normal_for"):
-                    diffuse_path = new_texture_path(f"{resource_folder}/{scene}", diffuse)
-            if not diffuse_path:
-                raise ValueError(
-                    f"Material {material.name!r} has a {kind} but no texture to pair it with"
-                )
-            resource_path = diffuse_path + suffix
-            previous = resources.get(resource_path)
-            if previous is not None and previous != packed:
-                raise ValueError(
-                    f"Material {material.name!r} and another one share a texture but have "
-                    f"different {kind}s; the game can only use one ({resource_path})"
-                )
-            resources[resource_path] = packed
-    return resources
+def _material_modifications(context, scene, collection_name, resource_folder, character):
+    """Normal maps, material maps and node programs of every material in use."""
+    settings = context.scene.ship_scene_modder
 
-
-def _normal_map_modifications(context, scene, collection_name=None, resource_folder="scenes/nonmq"):
-    flip_green = context.scene.ship_scene_modder.normal_green_flip
-
-    def pack(material):
+    def normal_map(material):
         image = _normal_image(material)
-        return None if image is None else encode_rgba32_resource(*_image_rgba_bytes(image, flip_green))
+        if image is None:
+            return None
+        return encode_rgba32_resource(*_image_rgba_bytes(image, settings.normal_green_flip))
 
-    resources = _texture_map_modifications(
-        scene, collection_name, resource_folder, "normal map", "_nrm", pack
+    render = context.scene.render
+    return material_modifications(
+        scene, collection_name, resource_folder, character, normal_map, render.fps / render.fps_base
     )
-    if not resources:
-        raise ValueError("Normal Maps is enabled, but no image is connected to a material Normal input")
-    return resources
 
 
 def _collision_resource(archive, scene):
@@ -329,7 +279,7 @@ def _collision_resource(archive, scene):
 class SHIP_SCENEMODDER_OT_export_scene(Operator):
     bl_idname = "ship_scene_modder.export_scene"
     bl_label = "Export Mod (.o2r)"
-    bl_description = "Write selected scene edits and paired normal and material maps into a mod archive"
+    bl_description = "Write your edits, with the materials as they look in Blender, into a mod archive"
     bl_options = {"REGISTER"}
 
     def execute(self, context):
@@ -369,7 +319,7 @@ class SHIP_SCENEMODDER_OT_export_scene(Operator):
             return {"CANCELLED"}
         if not (
             export_visual or export_character or export_collision or export_animations
-            or settings.export_normal_maps or settings.export_material_maps or settings.export_textures
+            or settings.export_materials or settings.export_textures
         ):
             self.report({"ERROR"}, "Enable at least one export option")
             return {"CANCELLED"}
@@ -435,7 +385,7 @@ class SHIP_SCENEMODDER_OT_export_scene(Operator):
                             new_textures.resources(visual_result.new_textures_used)
                         )
                     report_lines.extend(
-                        line for line in visual_result.lines
+                        line.strip() for line in visual_result.lines
                         if line.startswith(("WARNING", "skipped", "  of those", "  also applied"))
                     )
 
@@ -471,20 +421,12 @@ class SHIP_SCENEMODDER_OT_export_scene(Operator):
                     modifications.update(texture_changes)
                     report_lines.extend(texture_lines)
 
-                if settings.export_normal_maps:
-                    normal_maps = _normal_map_modifications(
-                        context, scene, visual_collection_name, resource_folder
+                if settings.export_materials:
+                    material_changes, material_lines = _material_modifications(
+                        context, scene, visual_collection_name, resource_folder, character
                     )
-                    modifications.update(normal_maps)
-                    report_lines.append(f"{len(normal_maps)} normal maps (need the Artist Hub engine build)")
-
-                if settings.export_material_maps:
-                    material_maps = _texture_map_modifications(
-                        scene, visual_collection_name, resource_folder, "material map", "_orm",
-                        packed_material_map,
-                    )
-                    modifications.update(material_maps)
-                    report_lines.append(f"{len(material_maps)} material maps (need the Artist Hub engine build)")
+                    modifications.update(material_changes)
+                    report_lines.extend(material_lines)
         except (OSError, ValueError, RuntimeError, struct.error, zipfile.BadZipFile) as exc:
             self.report({"ERROR"}, str(exc))
             return {"CANCELLED"}
@@ -521,6 +463,8 @@ class SHIP_SCENEMODDER_OT_export_scene(Operator):
                     report_lines.append(f"Could not copy into the mods folder: {exc}")
                     installed = None
 
+        # Warnings first, so the short summaries below always show them.
+        report_lines.sort(key=lambda line: not line.startswith("WARNING"))
         for line in report_lines:
             print(f"[2Ship Artist Hub] {line}")
         summary = f"Wrote {len(modifications)} resources to {output_path}"
@@ -529,7 +473,8 @@ class SHIP_SCENEMODDER_OT_export_scene(Operator):
         if report_lines:
             summary += " (" + "; ".join(report_lines[:3])
             summary += ", ...)" if len(report_lines) > 3 else ")"
-        self.report({"INFO"}, summary)
+        warned = any(line.startswith("WARNING") for line in report_lines)
+        self.report({"WARNING"} if warned else {"INFO"}, summary)
 
         mods = mods_folder(context)
         in_mods = installed is not None or (
@@ -544,7 +489,7 @@ class SHIP_SCENEMODDER_OT_export_scene(Operator):
         if context.window is not None and not bpy.app.background:
             def draw(menu, _context):
                 for line in lines:
-                    menu.layout.label(text=line)
+                    menu.layout.label(text=line, icon="ERROR" if line.startswith("WARNING") else "NONE")
 
             context.window_manager.popup_menu(
                 draw,

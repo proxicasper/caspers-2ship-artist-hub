@@ -204,18 +204,35 @@ any other node is refused by name. Occlusion has no socket: it is an image node 
 Channels of different sizes are scaled to the largest; a map without images is 1x1, and one that changes nothing is
 not written.
 
-A material only counts once *Add Material Map* set `ship_material_map` on it or an image feeds one of the channels,
-because Blender starts every material at a roughness of 0.5. Images the hub makes for a texture (normal maps and these
-channels) carry `ship_normal_for`, which keeps the texture pickers from mistaking them for the texture. Both map kinds
-are written by `_texture_map_modifications`, which refuses two different maps for one texture.
+A material counts once *Add Material Map* set `ship_material_map` on it, an image feeds one of the channels, or a
+slider left Blender's start values (roughness 0.5, metal 0, no glow). Images the hub makes for a texture (normal maps
+and these channels) carry `ship_normal_for`, which keeps the texture pickers from mistaking them for the texture.
 
 The engine side is in the Artist Hub fork: `Interpreter::ImportTextureMap` loads the maps, and `materialColor` in the
 default shaders lights them.
 
+### Node materials (`core/node_shader.py`, `operators/op_nodes.py`)
+
+The **Materials** export option (on by default) handles every material a face uses. `needs_program` picks one of three
+outcomes: untouched materials write nothing; changes that fit `_nrm`/`_orm` write those; anything else becomes a
+`<texture path>_nodes` program. `_game_axis` recognises the importer's own UV nodes, so imports count as untouched.
+
+`NodeShader` walks the tree from the Material Output and emits straight-line statements in the language the engine's
+GLSL, HLSL and Metal shaders share. Surfaces are `Closure`s (colour, normal, roughness, metal, lit share, glow,
+clearness), which is how Mix Shader, Add Shader and Shader to RGB work. Nodes it can't show raise `NodeShaderError`
+naming the node; the export reports it and that material keeps its texture. Node images are written as
+`shipNode_<crc64(image name)>` (RGBA32). Heights for Bump read `nodeTextureSoft`, the texture without pixel edges.
+
+The file is text: `SHIPNODES 1`, up to 8 `image <path> repeat|clamp|mirror` lines, `---`, then the program. In the
+engine, `NodeMaterials.cpp` reads them all at start and refuses anything but plain statements (no loops, comments or
+preprocessor), and the program is pasted into the default shader (`@{node_code}`), which documents what it can read
+and set. A program that doesn't compile is logged and switched off, and the material is drawn without it. Node
+materials need three more vertex attributes, so a draw that already uses many stays plain (`CCFeaturesUseNodes`).
+
 ### New materials on characters (`core/character_writer.py`, `operators/op_export_character.py`)
 
-A material without `ship_uv_mode` is new. Its Base Color image becomes `objects/<object>/shipTex_<crc64(image
-name)>`: a version-1 raw RGBA32 texture whose "original" is an RGBA16 virtual texture of a power-of-two size with
+A material without `ship_uv_mode` is new. Its Base Color image becomes `objects/<object>/shipTex_<crc64(material
+name)>` (a plain colour becomes a 32x32 image): a version-1 raw RGBA32 texture whose "original" is an RGBA16 virtual texture of a power-of-two size with
 the image's aspect and at most 1024 texels (`virtual_texture_size`). UVs use `new_material_mode` (repeat, masks =
 log2 of the virtual size). The material key is `(path, None, 0, uses_vertex_colors, None, ("ship_new",))`, where
 lighting follows the list's last original face. `rebuild_display_list` draws new-material triangles just before
@@ -327,6 +344,7 @@ byte-for-byte, and gives untyped faces the type of the nearest original face of 
 | Texture painting in the game | 4x replacements of palette (CI8) and RGBA16 textures on Human Link render at full resolution. |
 | Normal maps in the game | Exaggerated `_nrm` maps on 15 Human Link textures render as lit bumps with the patched OpenGL engine. DirectX 11 and Metal: C++ compiles on CI; shaders not yet run (they compile at runtime). |
 | Material maps | Blender: untouched materials write nothing; sliders, painted channels and refusals checked on Human Link. Hidden game runs (OpenGL, Linux) show metal, gloss, glow and occlusion, with and without cel shading; without maps the shader's output is identical to before. DirectX 11 matches OpenGL on 300 random materials (Wine, Microsoft's compiler). Metal only type-checked. |
+| Node materials | 713 programs (every supported node and option, plus 23 imported toon materials) compile on OpenGL, and type-check for Metal. 96 of 97 procedural, maths and colour nodes match Cycles' pixels; White Noise differs. Hidden game runs (OpenGL, Linux): toon shader on Human Link, moving glow, bump and stripes in Clock Town, view-angle colours on baked-light scenery. Untouched Human Link, `Z2_CLOCKTOWER` and `Z2_24KEMONOMITI` write nothing. |
 | New materials in the game | A new checker image on Human Link's tunic renders untinted; parts drawn afterwards are unaffected. |
 | New materials on scenes | Blender: new images on 94 lit faces of `Z2_CLOCKTOWER` and 1,080 pre-lit faces of `Z2_YOUSEI_IZUMI` export and re-parse with no missing faces and no parser problems. Verified in the game: both render with the correct shading and the surrounding geometry is unaffected. |
 | New materials on rooms and objects | `Z2_CLOCKTOWER` room 0 and `object_market_obj` (West Clock Town): checker on the clock tower base and the bank frames shows in the game by day and by night; no other room's lists are written. |

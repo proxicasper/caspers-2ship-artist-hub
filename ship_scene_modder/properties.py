@@ -140,18 +140,16 @@ class SHIP_SCENEMODDER_PG_Settings(PropertyGroup):
         description="Write every texture that differs from the game's original as a full-colour replacement",
         default=True,
     )
-    export_normal_maps: BoolProperty(
-        name="Normal Maps (_nrm)",
-        description="Pack images connected to material Normal inputs as paired RGBA32 resources",
-        default=False,
-    )
-    export_material_maps: BoolProperty(
-        name="Material Maps (_orm)",
-        description="Pack the metal, roughness, glow and occlusion of materials that have a material map",
-        default=False,
+    export_materials: BoolProperty(
+        name="Materials",
+        description=(
+            "Show your materials in the game as they look in Blender: normal maps, metal, roughness, glow and "
+            "other shader nodes. Needs the Artist Hub build of 2S2H; other builds show the plain textures"
+        ),
+        default=True,
     )
     normal_green_flip: BoolProperty(
-        name="Flip Green Channel",
+        name="Flip Normal Maps (DirectX)",
         description="Invert the green channel of normal maps when exporting. Use it for DirectX-style maps, or if bumps look inside-out in the game",
         default=False,
     )

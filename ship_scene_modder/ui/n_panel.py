@@ -315,16 +315,10 @@ class VIEW3D_PT_ship_scene_modder(Panel):
         animation_row.enabled = character
         animation_row.prop(settings, "export_animations")
         exports.prop(settings, "export_textures")
-        exports.prop(settings, "export_normal_maps")
-        if settings.export_normal_maps:
-            _draw_wrapped_text(
-                exports,
-                context,
-                "Normal maps are read OpenGL-style (green = up). If yours came from a "
-                "DirectX tool, or the bumps look inside-out in the game, turn on the flip.",
-            )
-            exports.prop(settings, "normal_green_flip", text="Flip Green Channel")
-        exports.prop(settings, "export_material_maps")
+        exports.prop(settings, "export_materials")
+        flip_row = exports.row()
+        flip_row.enabled = settings.export_materials
+        flip_row.prop(settings, "normal_green_flip")
 
         if settings.export_collision and full_scene:
             try:

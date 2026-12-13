@@ -47,9 +47,8 @@ team. The Legend of Zelda and Majora's Mask are trademarks of Nintendo.*
 - **Paint textures** in Photoshop, Procreate or any other app, at any resolution, and load them back.
 - **Edit animations.** Load the game's own animations onto an imported character, change them in Blender, and
   export them back into the game.
-- **Normal maps** for the Artist Hub build of 2S2H (see [Normal maps](#normal-maps)).
-- **Material maps:** make surfaces metallic, glossy or glowing, also for the Artist Hub build (see
-  [Material maps](#material-maps)).
+- **Materials:** the shader nodes you add in Blender show up in the game, from normal maps and shiny metal to toon
+  shading (see [Materials](#materials)). For the Artist Hub build of 2S2H.
 
 ## Requirements
 
@@ -71,7 +70,7 @@ team. The Legend of Zelda and Majora's Mask are trademarks of Nintendo.*
 **No.** Scene, collision and character mods use the same resource format as any other 2S2H mod and work with a normal
 2S2H install: put the `.o2r` in `mods/` and start the game.
 
-The exceptions are **normal maps**, **material maps**, **new moving bones** and **blended vertices**. They need the
+The exceptions are **Blender shader nodes** (normal maps included), **new moving bones** and **blended vertices**. They need the
 [Artist Hub build](#the-artist-hub-build-of-2s2h); a normal 2S2H loads the mod and leaves them out.
 
 ### Which systems does it work on?
@@ -236,7 +235,7 @@ Good to know:
   stacked exactly on top of the day version, so every face is there twice. Change both copies, or the edit only
   shows at one time of day. Rooms that the game keeps several identical versions of (for different days or
   cutscenes) are imported once, and your edits go to every version.
-- New materials can have normal maps too: select one and click **Add Normal Map** (see [Normal maps](#normal-maps)).
+- New materials can use any of the nodes in [Materials](#materials), normal maps included.
 
 ### Editing animations
 
@@ -317,11 +316,11 @@ What's planned is in the [roadmap](ROADMAP.md).
 
 ## The Artist Hub build of 2S2H
 
-An optional, complete 2S2H that can show things the standard one can't: normal maps, material maps, new moving bones
+An optional, complete 2S2H that can show things the standard one can't: Blender materials, new moving bones
 and smoothly blended joints from your mods. It also adds an **Artist Hub** menu with:
 
 - **Effects:** bloom, ambient occlusion, distance haze and a modern sky.
-- **Shading:** cel shading, and the strength of material maps.
+- **Shading:** cel shading, and how shiny mod materials are.
 - **Colour:** presets, light and colour sliders, and a colour mixer.
 - **Fonts:** your own fonts for title cards and dialogue, and your own title card banners.
 
@@ -342,49 +341,75 @@ and Mac computers yet: if you see broken graphics or a crash there, switch to Op
 please report it. The source code is on the `caspers-artist-hub` branch of
 [proxicasper/2ship2harkinian](https://github.com/proxicasper/2ship2harkinian/tree/caspers-artist-hub).
 
-## Normal maps
+## Materials
 
-Normal maps need the [Artist Hub build](#the-artist-hub-build-of-2s2h); stock 2S2H ignores them.
+Build your materials with Blender's shader nodes, then export: they show up in the game. There are no extra buttons to
+press. It works on the game's own materials and on brand-new ones, and needs the
+[Artist Hub build](#the-artist-hub-build-of-2s2h). In a normal 2S2H, players see the plain textures instead.
 
-**Adding one:** select a part of the model, click on the material you want in the Material panel, then click **Add
-Normal Map** in the sidebar's **Textures** box. A flat `<texture>_nrm.png` appears in the textures folder next to
-the colour texture; paint it (or replace it with one baked in Substance, Blender, etc.) and click **Reload
-Textures**. It can be any size. Export writes it automatically. On a brand-new material (one you made with **New Image
-Material**), the normal map is saved next to your image in `images/` as `<image name>_nrm.png`.
+**What you can use:**
 
-**Where they show up:** on surfaces the game lights itself: characters, most objects, and much of the scenery (Clock
-Town, for example). Some areas (Woodfall Temple, Snowhead Temple, Great Bay Coast, fairy fountains, ...) have their
-lighting baked into the model, so normal maps don't change them; the button tells you when a material is like that. For eyes and mouths, a normal map only shows with the default expression.
+- Image Textures (up to 8 per material, besides the game's own texture), normal maps and bump
+- Noise, Voronoi, Wave, Checker and Gradient textures, with the same patterns as in Blender
+- Math, Color Ramp, curves, Mix, Mapping, Hue/Saturation and most other colour and vector nodes
+- Principled, Diffuse, Glossy, Emission and Transparent shaders, mixed or added together
+- **Shader to RGB**, Layer Weight and Fresnel, for toon shading and rim light
+- Node groups
 
-Normal maps are read **OpenGL-style** (green means "facing up"), the convention used by Blender, Krita and Substance
-Painter's OpenGL export. Maps from DirectX-style tools have green inverted; turn on **Flip Green Channel** when
-exporting them. If you're not sure, export without it: if raised details look sunken in the game, turn it on.
+If a node can't work in the game, the export tells you which material and node it is, exports everything else, and that
+material keeps its plain texture.
 
-## Material maps
+**Good to know:**
 
-Material maps tell the game what a surface is made of, so a sword can gleam and a gem can glow in the dark. Like
-normal maps, they need the [Artist Hub build](#the-artist-hub-build-of-2s2h), show up on surfaces the game lights itself, and are ignored by
-stock 2S2H.
+- Materials that share one game texture share one look, because the game finds a material by its texture. To give one
+  object its own look, give it a new material.
+- A new material doesn't need an image: a plain Base Color works too.
+- See-through parts are cut out: each spot is either solid or invisible.
+- White Noise has different random values than in Blender, and displacement isn't shown.
 
-**Adding one:** select a part of the model, click on the material you want in the Material panel, then click **Add
-Material Map** in the sidebar's **Textures** box. It starts out matte, exactly as the game draws it. Then set:
+**Using the game's light and time:** Shader to RGB already reacts to the game's lights. If your shader works out light
+from a fixed direction, rename that node (select it and press F2) and the game fills in its own value:
 
-- **Metal:** 0 for cloth, skin, leather and wood, 1 for metal. In-between values rarely look right, except where
+| Node name | What the game puts there |
+|---|---|
+| `Sun Direction` | The direction towards the main light |
+| `Sun Rotation` | The same, as a rotation for Vector Rotate or Mapping |
+| `Sun Color` | The main light's colour |
+| `Ambient Color` | The light from all around |
+| `Time` | Seconds, for anything that moves |
+
+A driver that uses the frame number, such as `#frame/24`, also keeps moving in the game.
+
+### Painting normal maps
+
+Connect your own normal map as you would anywhere in Blender (Image Texture, Normal Map, Principled BSDF), or let the
+hub start one for you: select a part of the model, pick the material, then click **Add Normal Map** in the sidebar's
+**Textures** box. A flat `<texture>_nrm.png` appears next to the colour texture. Paint it, then click **Reload
+Textures**. It can be any size.
+
+Normal maps show up on surfaces the game lights itself: characters, most objects, and much of the scenery (Clock Town,
+for example). Some areas (Woodfall Temple, Snowhead Temple, Great Bay Coast, fairy fountains, ...) have their lighting
+baked into the model, so normal maps don't change them; the button tells you when a material is like that.
+
+Blender reads normal maps **OpenGL-style** (green means "facing up"). Maps from DirectX-style tools have green inverted;
+turn on **Flip Normal Maps (DirectX)** when exporting them. If raised details look sunken in the game, try that too.
+
+### Metal, roughness and glow
+
+Set these on the Principled BSDF, with sliders or images:
+
+- **Metallic:** 0 for cloth, skin, leather and wood, 1 for metal. In-between values rarely look right, except where
   metal is rusty or dirty.
-- **Roughness:** how blurry reflections are. 1 is matte, 0 is a mirror. Polished metal is around 0.2, leather around
-  0.4.
-- **Glow:** how much the texture shines by itself, in its own colours.
+- **Roughness:** how blurry reflections are. 1 is matte, 0 is a mirror. Polished metal is around 0.2, leather around 0.4.
+- **Emission:** how much the surface shines by itself.
 
-For detail, click the brush next to a setting. It makes a grey image next to the texture that you can paint, in
-Blender or any other app: white is 1, black is 0. **Occlusion** is always painted: make folds and gaps dark, and less
-light reaches them. You can also connect your own images to Metallic, Roughness and Emission Strength on the
-Principled BSDF, and they're exported the same way. Set their colour space to **Non-Color**, so Blender shows them
-as the game will.
+Blender starts every material at a roughness of 0.5. The hub leaves that alone until you move one of these sliders.
 
-Several materials in Blender can share one game texture. The game has one material map per texture, so it changes all
-of them.
+To paint them, click **Add Material Map** in the **Textures** box, then the brush next to a setting. It makes a grey
+image next to the texture: white is 1, black is 0. **Occlusion** is always painted: make folds and gaps dark, and less
+light reaches them. If you connect your own grey images, set their colour space to **Non-Color**.
 
-In the game, **Artist Hub → Shading** has a **Material Maps** switch and a **Shine** slider. With **Cel Shading** on,
+In the game, **Artist Hub → Shading** has a **Mod Materials** switch and a **Shine** slider. With **Cel Shading** on,
 reflections turn into crisp, drawn shapes.
 
 ## Sharing mods

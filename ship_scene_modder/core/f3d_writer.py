@@ -200,6 +200,22 @@ def _normal_color(matrix, normal):
     return rgb + (255,)
 
 
+def _repeating_uvs_in_range(raw_uvs, width, height):
+    """A triangle's UVs, moved by whole repeats of the texture if they don't fit the game's
+    16-bit numbers. None when the triangle alone spans too many repeats."""
+    axes = []
+    for axis, size in enumerate((width, height)):
+        values = [uv[axis] for uv in raw_uvs]
+        if max(map(abs, values)) > 32767:
+            period = size * 32
+            move = round((min(values) + max(values)) / 2 / period) * period
+            values = [value - move for value in values]
+            if max(map(abs, values)) > 32767:
+                return None
+        axes.append(values)
+    return list(zip(*axes))
+
+
 def write_back_scene(
     archive: Any,
     scene_data: Mapping[str, Any],
@@ -724,10 +740,17 @@ def write_back_scene(
         flat = face_normals or not polygon.use_smooth
         references = []
         all_original_unchanged = True
-        for vertex_index, game_position, uv in zip(
-            polygon.vertices, game_positions, polygon.loop_uvs
-        ):
-            raw_uv = uv_to_raw(uv_mode, texture_width, texture_height, uv[0], uv[1])
+        raw_uvs = [
+            uv_to_raw(uv_mode, texture_width, texture_height, uv[0], uv[1]) for uv in polygon.loop_uvs
+        ]
+        if new_material is not None:
+            raw_uvs = _repeating_uvs_in_range(raw_uvs, texture_width, texture_height)
+            if raw_uvs is None:
+                raise ValueError(
+                    f"The material {mesh.materials[polygon.material_index]!r} repeats too many times across "
+                    "one face for the game. Scale that face's UVs down, or cut the face into smaller ones"
+                )
+        for vertex_index, game_position, raw_uv in zip(polygon.vertices, game_positions, raw_uvs):
             if not obj["new"][vertex_index]:
                 original_index = obj["orig_indices"][vertex_index]
                 old_uv = current_uv(original_index)

@@ -233,7 +233,7 @@ class SHIP_SCENEMODDER_OT_reload_paint_textures(Operator):
             if image.get("ship_normal_for") and image.users and image not in images
         ]
         images += [
-            image for image in _new_material_images(context) if image not in images
+            image for image in _material_images(context) if image not in images
         ]
         for image in images:
             if image.packed_file is not None or not image.filepath:
@@ -310,7 +310,11 @@ def map_notes(material, kind):
     """Reasons the game won't (always) show a map on this material."""
     notes = []
     if material.get("ship_texture_path") and material.get("ship_uses_vertex_colors", True):
-        notes.append(f"this surface has its lighting baked in, so the game won't show the {kind}")
+        notes.append(
+            "this surface has its lighting baked in, so the game won't show the normal map"
+            if kind == "normal map" else
+            "this surface has its lighting baked in, so it reflects its surroundings but has no highlights"
+        )
     if int(material.get("ship_segment", -1)) >= 0:
         notes.append("it only shows with the default expression")
     return notes
@@ -373,7 +377,7 @@ class SHIP_SCENEMODDER_OT_add_normal_map(Operator):
             image_node.location = (normal_node.location.x - 300, normal_node.location.y)
             tree.links.new(image_node.outputs["Color"], normal_node.inputs["Color"])
         image_node.image = image
-        context.scene.ship_scene_modder.export_normal_maps = True
+        context.scene.ship_scene_modder.export_materials = True
 
         notes = map_notes(material, "normal map")
         message = f"Normal map {path.name} connected"
@@ -383,7 +387,17 @@ class SHIP_SCENEMODDER_OT_add_normal_map(Operator):
         return {"FINISHED"}
 
 
-def _new_material_images(context):
+def _tree_images(tree, seen):
+    """Every image a node tree uses, also inside its groups."""
+    seen.add(tree.as_pointer())
+    for node in tree.nodes:
+        if node.type == "TEX_IMAGE" and node.image is not None:
+            yield node.image
+        elif node.type == "GROUP" and node.node_tree is not None and node.node_tree.as_pointer() not in seen:
+            yield from _tree_images(node.node_tree, seen)
+
+
+def _material_images(context):
     collection = bpy.data.collections.get(context.scene.ship_scene_modder.visual_collection_name)
     if collection is None:
         return []
@@ -392,9 +406,10 @@ def _new_material_images(context):
         if obj.type != "MESH":
             continue
         for material in obj.data.materials:
-            if material is not None and "ship_uv_mode" not in material:
-                image = material_image(material)
-                if image is not None and image not in images:
+            if material is None or material.node_tree is None:
+                continue
+            for image in _tree_images(material.node_tree, set()):
+                if image not in images:
                     images.append(image)
     return images
 
