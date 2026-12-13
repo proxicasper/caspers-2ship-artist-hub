@@ -38,18 +38,13 @@ but the order can change. Ideas and help are welcome; see [CONTRIBUTING.md](CONT
   testers.
 - Optional effects in the engine: bloom, ambient occlusion, haze, colour grading, cel shading, a modern sky and godlight
   (beams of sunlight past trees and buildings), each with its own in-game switch. Checked on Linux; DirectX 11 and Metal are waiting for testers.
+- A HUD page in the engine's Artist Hub menu: the HUD, pause screen and dialogue show the buttons of the controller you're
+  using (Xbox, PlayStation, Nintendo or keyboard) and follow your own mapping, with your own pictures if you like; modern
+  hearts; and quick item switching without opening the pause menu. Checked on Linux; waiting for testers.
 
 ## Next
 
 1. **Testing on Windows, macOS and Blender 4.2**, including normal maps on DirectX 11 and Metal, and confirming the scene export path in the game.
-
-2. **Your controller's buttons on the HUD:** the HUD shows the buttons of whichever controller you have plugged in
-   (Xbox, PlayStation, Nintendo and so on) instead of the N64's, switches when you change controllers, and follows your
-   own button mapping: if you move an action to another button, that button is the one shown. The buttons get a plain,
-   modern look: flat circles with a clear letter or symbol.
-
-3. **Quick item switching:** hold a button to bring up a row of your items without opening the pause menu, move along it
-   with the stick, and let go to equip the one you're on, as in *Breath of the Wild*.
 
 ## Later
 

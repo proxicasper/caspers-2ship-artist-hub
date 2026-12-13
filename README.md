@@ -323,6 +323,9 @@ and smoothly blended joints from your mods. It also adds an **Artist Hub** menu 
 - **Shading:** cel shading, and how shiny mod materials are.
 - **Colour:** presets, light and colour sliders, and a colour mixer.
 - **Fonts:** your own fonts for title cards and dialogue, and your own title card banners.
+- **HUD:** the buttons of the controller you're using, in a plain modern look, modern hearts, and quick item switching.
+  Want to design your own? **Save Templates** writes every button and heart as a PNG: paint over them, save them in the
+  `buttons/` folder, and they show up while the game runs.
 
 All effects are off until you turn them on.
 
