@@ -14,6 +14,19 @@ but the order can change. Ideas and help are welcome; see [CONTRIBUTING.md](CONT
    the shore. An optional effect in the Artist Hub build, starting with the sea, lakes and ponds; rivers, waterfalls and
    wakes behind Link come after.
 4. **Smoother play:** finding the last small stutters. The Problem Log now counts every late picture.
+5. **Live reload:** save in Blender and see the change in the running game a moment later, without exporting by hand and
+   restarting.
+6. **Photo mode:** pause, fly the camera, choose the time of day, blur the background, hide the HUD and save a picture,
+   with a slow turntable for showing off characters.
+7. **Artist views:** see the game as wireframe, normals, lighting only or collision, to find out why something looks
+   the way it does.
+8. **Budget meter:** how many triangles and textures your model uses next to the original, in plain words.
+9. **Starter projects:** small guided ones, such as giving Link a tail, repainting a shop or making your own sword.
+10. **Lights:** place lamps, coloured lights and glowing windows in a room from Blender.
+11. **Set dressing:** place props around a scene and reuse them, instead of modelling everything into the level.
+12. **Particles:** your own fireflies, dust, falling leaves, sparks and magic effects, made with simple sliders.
+13. **Sounds:** replace footsteps, sword swings or music with your own recordings.
+14. **Game feel:** sliders for Link's speed, roll, gravity and turning, and optional screen shake and hit pause.
 
 ## Later
 
