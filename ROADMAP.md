@@ -14,18 +14,22 @@ but the order can change. Ideas and help are welcome; see [CONTRIBUTING.md](CONT
    the shore. An optional effect in the Artist Hub build, starting with the sea, lakes and ponds; rivers, waterfalls and
    wakes behind Link come after.
 4. **Smoother play:** finding the last small stutters. The Problem Log now counts every late picture.
-5. **Live reload:** save in Blender and see the change in the running game a moment later, without exporting by hand and
+5. **Hips at any height:** put a character's hips wherever you want and animate from there. You can already move them
+   inside each animation; next, the skeleton itself should keep the height you give it, so the game's animations load at
+   your height, ready for you to animate the legs your way.
+6. **Live reload:** save in Blender and see the change in the running game a moment later, without exporting by hand and
    restarting.
-6. **Photo mode:** pause, fly the camera, choose the time of day, hide the HUD and save a picture. With depth of field
+7. **Photo mode:** pause, fly the camera, choose the time of day, hide the HUD and save a picture. With depth of field
    (pick what's in focus and how soft the rest gets) and a slow turntable for showing off characters.
-7. **Artist views:** see the game as wireframe, normals, lighting only or collision, to find out why something looks
+8. **Audio:** replace the game's audio files with your own: sound effects like footsteps and sword swings, voices, ambience
+   and music. Listen to the originals, pick the one to replace, and export it like any other mod.
+9. **Artist views:** see the game as wireframe, normals, lighting only or collision, to find out why something looks
    the way it does.
-8. **Budget meter:** how many triangles and textures your model uses next to the original, in plain words.
-9. **Lights:** place lamps, coloured lights and glowing windows in a room from Blender.
-10. **Set dressing:** place props around a scene and reuse them, instead of modelling everything into the level.
-11. **Particles:** your own fireflies, dust, falling leaves, sparks and magic effects, made with simple sliders.
-12. **Sounds:** replace footsteps, sword swings or music with your own recordings.
-13. **Game feel:** sliders for Link's speed, roll, gravity and turning, and optional screen shake and hit pause.
+10. **Budget meter:** how many triangles and textures your model uses next to the original, in plain words.
+11. **Lights:** place lamps, coloured lights and glowing windows in a room from Blender.
+12. **Set dressing:** place props around a scene and reuse them, instead of modelling everything into the level.
+13. **Particles:** your own fireflies, dust, falling leaves, sparks and magic effects, made with simple sliders.
+14. **Game feel:** sliders for Link's speed, roll, gravity and turning, and optional screen shake and hit pause.
 
 ## Later
 
