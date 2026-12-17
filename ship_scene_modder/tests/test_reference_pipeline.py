@@ -2042,6 +2042,15 @@ class PaintedGrassTests(unittest.TestCase):
         self.assertEqual(len(paint_field(self.GROUND, [[0.0] * 3])), 0)
         self.assertEqual(len(paint_field([((0, 0, 0), (0, 1000, 0), (1000, 0, 0))], [[1.0] * 3])), 0)
 
+    def test_light_follows_the_games_ground(self):
+        from ..core.grass import game_normals
+
+        tilted, up = (0.6, 0.8, 0.0), (0.0, 1.0, 0.0)
+        points = [(100, 3, 100), (100, 50, 100), (900, 0, 900)]
+        found = game_normals(points, self.GROUND, [[tilted] * 3], [up] * 3)
+        for got, wanted in zip(found, (tilted, up, up)):  # on it, too far above it, beside it
+            numpy.testing.assert_allclose(got, wanted)
+
     def test_resource_layout(self):
         import struct
         from ..core.grass import pack_grass, paint_field

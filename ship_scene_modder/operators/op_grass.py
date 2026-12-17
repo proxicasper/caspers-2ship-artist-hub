@@ -13,7 +13,9 @@ from bpy.props import FloatProperty, IntProperty, PointerProperty, StringPropert
 from bpy.types import Operator, PropertyGroup
 from mathutils import Matrix
 
-from ..core.grass import MAX_TRIANGLES, default_tuft, pack_grass, paint_field, resource_path, scatter
+from ..core.f3d_parser import parse_scene
+from ..core.grass import MAX_TRIANGLES, default_tuft, game_normals, pack_grass, paint_field, resource_path, scatter
+from ..core.o2r import open_o2r
 from ..paths import game_archive
 from .op_export_character import is_new_image_material, material_image
 from .op_ground_mix import scene_mixes, show_both_textures
@@ -282,6 +284,27 @@ def _ground_mixes(area):
     if path is None or not path.is_file():
         return {}
     return scene_mixes(path, f"{area.ship_grass.folder or 'scenes/nonmq'}/{area.ship_grass.scene}")
+
+
+def light_like_ground(field, area):
+    """A copy of the area's field that takes the light as the game's own ground does there."""
+    path = game_archive(bpy.context)
+    if path is None or not path.is_file():
+        return field
+    with open_o2r(path) as archive:
+        ground = parse_scene(archive, area.ship_grass.scene, resource_folder=area.ship_grass.folder or "scenes/nonmq")
+    materials = ground["materials"]
+    faces = [face[:3] for face in ground["faces"] if not materials[face[3]]["uses_vertex_colors"]]
+    if not faces:
+        return field
+    corners = np.array([vertex[:9] for vertex in ground["vertices"]], dtype=np.float64)[np.array(faces)]
+    normals = np.where(corners[:, :, 5:8] > 127.0, corners[:, :, 5:8] - 256.0, corners[:, :, 5:8]) / 127.0
+    field = field.copy()
+    put = field["corners"]
+    put["normal"] = np.clip(np.rint(game_normals(
+        put["position"].reshape(-1, 3), corners[:, :, :3], normals, put["normal"].reshape(-1, 3) / 127.0,
+    ) * 127.0), -127, 127).reshape(-1, 3, 3)
+    return field
 
 
 def ground_colors(area):
@@ -827,6 +850,7 @@ def grass_modifications(scene):
         if not vertices or not len(field):
             continue
         folder = settings.folder or folder
+        field = light_like_ground(field, area)
         look = {
             "density": settings.density, "size": _sizes(settings), "seed": settings.seed,
             "variation": settings.variation,

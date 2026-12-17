@@ -69,6 +69,36 @@ def paint_field(corners, where, tint=1.0, height=0.5, ground=0.0, lit=True, norm
     return field[(put["where"].max(axis=1) > 0) & (doubled > 1e-3) & flat]
 
 
+def game_normals(points, triangles, normals, otherwise, reach=10.0):
+    """The way the game's ground faces at each of ``points``: what it is lit by, which isn't always its shape.
+
+    ``triangles`` (corners) and their corner ``normals`` are the game's. Where none of them is within ``reach``
+    above or below a point, it keeps ``otherwise``."""
+    points, triangles = np.asarray(points, dtype=np.float64), np.asarray(triangles, dtype=np.float64)
+    result, nearest = np.array(otherwise, dtype=np.float64), np.full(len(points), float(reach))
+    order = np.argsort(points[:, 0])
+    across = points[order, 0]
+    for corners, facing in zip(triangles, np.asarray(normals, dtype=np.float64)):
+        (ax, ay, az), (bx, by, bz), (cx, cy, cz) = corners
+        area = (bx - ax) * (cz - az) - (bz - az) * (cx - ax)
+        if abs(area) < 1e-6:
+            continue  # a wall
+        first, last = np.searchsorted(across, (min(ax, bx, cx) - 0.1, max(ax, bx, cx) + 0.1))
+        here = order[first:last]
+        x, z = points[here, 0] - ax, points[here, 2] - az
+        second = (x * (cz - az) - z * (cx - ax)) / area
+        third = ((bx - ax) * z - (bz - az) * x) / area
+        away = np.abs(ay + (by - ay) * second + (cy - ay) * third - points[here, 1])
+        found = (second >= -1e-3) & (third >= -1e-3) & (second + third <= 1.001) & (away < nearest[here])
+        here, second, third = here[found], second[found, None], third[found, None]
+        blended = facing[0] * (1.0 - second - third) + facing[1] * second + facing[2] * third
+        length = np.linalg.norm(blended, axis=1)
+        good = length > 0.1
+        result[here[good]] = blended[good] / length[good, None]
+        nearest[here[good]] = away[found][good]
+    return result
+
+
 def _mix(value):
     value = value ^ (value >> np.uint32(16))
     value = value * np.uint32(0x7FEB352D)
