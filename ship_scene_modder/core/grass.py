@@ -30,6 +30,10 @@ import numpy as np
 MAGIC = b"GRAS"
 VERSION = 5
 TINT_ONE = 64
+SOUNDS_MAGIC = b"GSND"
+SOUNDS_VERSION = 2
+SOUND_RATE = 32000  # the game's
+LONGEST_SOUND = 60  # seconds
 MAX_TRIANGLES = 400000  # of painted ground in one scene; the engine reads no more
 
 CORNER = np.dtype([
@@ -178,6 +182,37 @@ def pack_grass(plants) -> bytes:
         for position, color, uv in vertices:
             data += struct.pack("<3f4B2f", *position, *color, *uv)
         data += struct.pack("<I", len(field)) + field.tobytes()
+    return bytes(data)
+
+
+def sounds_path(scene: str, resource_folder: str = "scenes/nonmq") -> str:
+    return resource_path(scene, resource_folder) + "_sounds"
+
+
+def ready_sound(samples):
+    """A sound as the game plays it: 16 bit at ``SOUND_RATE``, without the silence before it starts."""
+    samples = np.clip(np.asarray(samples, dtype=np.float64), -1.0, 1.0)
+    heard = np.flatnonzero(np.abs(samples) > 0.01)
+    if not len(heard):
+        raise ValueError("is silent")
+    samples = samples[max(int(heard[0]) - SOUND_RATE // 500, 0):]
+    if len(samples) > LONGEST_SOUND * SOUND_RATE:
+        raise ValueError(f"is longer than {LONGEST_SOUND} seconds")
+    return np.round(samples * 32767.0).astype("<i2")
+
+
+def pack_sounds(plants) -> bytes:
+    """``plants``: for each plant of ``pack_grass``, in the same order, its two lists of sounds (``ready_sound``):
+    brushing against Link, and rustling in the wind.
+
+    "GSND", version, number of plants; for each list its number of sounds; for each its length and its samples."""
+    data = bytearray(SOUNDS_MAGIC + struct.pack("<II", SOUNDS_VERSION, len(plants)))
+    for lists in plants:
+        brushes, rustles = lists
+        for sounds in (brushes, rustles):
+            data += struct.pack("<I", len(sounds))
+            for samples in sounds:
+                data += struct.pack("<I", len(samples)) + samples.astype("<i2").tobytes()
     return bytes(data)
 
 

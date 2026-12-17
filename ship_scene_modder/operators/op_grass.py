@@ -4,17 +4,23 @@ The game's ground has few, large triangles, so painting happens on a finer copy 
 The plants shown are the ones the Artist Hub engine draws (core/grass.py places them for both).
 """
 
+import tempfile
 import time
+from pathlib import Path
 
 import bmesh
 import bpy
 import numpy as np
-from bpy.props import FloatProperty, IntProperty, PointerProperty, StringProperty
-from bpy.types import Operator, PropertyGroup
+from bpy.props import BoolProperty, CollectionProperty, FloatProperty, IntProperty, PointerProperty, StringProperty
+from bpy.types import Operator, OperatorFileListElement, PropertyGroup
 from mathutils import Matrix
 
 from ..core.f3d_parser import parse_scene
-from ..core.grass import MAX_TRIANGLES, default_tuft, game_normals, pack_grass, paint_field, resource_path, scatter
+from ..core.grass import (
+    MAX_TRIANGLES, SOUND_RATE, default_tuft, game_normals, pack_grass, pack_sounds,
+    paint_field, ready_sound,
+    resource_path, scatter, sounds_path,
+)
 from ..core.o2r import open_o2r
 from ..paths import game_archive
 from .op_export_character import is_new_image_material, material_image
@@ -607,6 +613,10 @@ def _rebuild(name):
     return None
 
 
+class SHIP_SCENEMODDER_PG_GrassSound(PropertyGroup):
+    sound: PointerProperty(type=bpy.types.Sound)
+
+
 class SHIP_SCENEMODDER_PG_Grass(PropertyGroup):
     scene: StringProperty(options={"HIDDEN"})
     folder: StringProperty(options={"HIDDEN"})
@@ -636,6 +646,8 @@ class SHIP_SCENEMODDER_PG_Grass(PropertyGroup):
         description="How much the wind will move these plants (the game doesn't use it yet)",
     )
     seed: IntProperty(name="Arrangement", default=0, min=0, update=_settings_changed)
+    brushes: CollectionProperty(type=SHIP_SCENEMODDER_PG_GrassSound)
+    rustles: CollectionProperty(type=SHIP_SCENEMODDER_PG_GrassSound)
 
 
 class SHIP_SCENEMODDER_OT_grass_area(Operator):
@@ -837,9 +849,104 @@ def _show_paint(context):
         space.shading.color_type = "VERTEX"
 
 
+# The sounds a grass area has: (where they are kept, title, what they are)
+SOUND_KINDS = (
+    ("brushes", "Brushing Against Link", (
+        "Sounds of grass brushing against Link, on top of his footsteps where the grass is taller than his "
+        "knees. Each step plays a short piece of one of them, picked at random"
+    )),
+    ("rustles", "Rustling in the Wind", (
+        "Recordings of grass rustling, up to a minute long. They play one after another near the grass, and get "
+        "louder when a gust passes through it"
+    )),
+)
+
+
+def _game_sound(sound):
+    """A sound of the file as the game plays it."""
+    import aud
+
+    try:
+        # Read from a file: Blender has no sounds of its own ready when it runs without a window or with audio off.
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(bpy.path.abspath(sound.filepath))
+            if sound.packed_file is not None:
+                path = Path(folder) / ("sound" + path.suffix)
+                path.write_bytes(sound.packed_file.data)
+            samples = aud.Sound(str(path)).rechannel(1).resample(SOUND_RATE, 3).data()
+    except (aud.error, OSError) as error:
+        raise ValueError(f"The sound {sound.name} can't be read: {error}") from error
+    try:
+        return ready_sound(samples[:, 0])
+    except ValueError as error:
+        raise ValueError(f"The sound {sound.name} {error}") from error
+
+
+class SHIP_SCENEMODDER_OT_grass_sounds_add(Operator):
+    bl_idname = "ship_scene_modder.grass_sounds_add"
+    bl_label = "Add Sounds"
+    bl_options = {"REGISTER", "UNDO"}
+
+    kind: StringProperty(options={"HIDDEN", "SKIP_SAVE"})
+    files: CollectionProperty(type=OperatorFileListElement, options={"HIDDEN", "SKIP_SAVE"})
+    directory: StringProperty(subtype="DIR_PATH", options={"HIDDEN"})
+    filter_folder: BoolProperty(default=True, options={"HIDDEN"})
+    filter_sound: BoolProperty(default=True, options={"HIDDEN"})
+
+    @classmethod
+    def poll(cls, context):
+        return grass_area(context) is not None
+
+    @classmethod
+    def description(cls, _context, properties):
+        return next((text for kind, _label, text in SOUND_KINDS if kind == properties.kind), "Add sounds")
+
+    def invoke(self, context, _event):
+        context.window_manager.fileselect_add(self)
+        return {"RUNNING_MODAL"}
+
+    def execute(self, context):
+        sounds, added = getattr(grass_area(context).ship_grass, self.kind), 0
+        for file in self.files:
+            path = Path(self.directory) / file.name
+            if not path.is_file():
+                continue
+            sound = None
+            try:
+                sound = bpy.data.sounds.load(str(path))
+                _game_sound(sound)
+                sound.pack()  # the .blend keeps it, even if the file moves
+            except (RuntimeError, ValueError) as error:
+                if sound is not None:
+                    bpy.data.sounds.remove(sound)
+                self.report({"ERROR"}, str(error))
+                continue
+            sounds.add().sound = sound
+            added += 1
+        return {"FINISHED"} if added else {"CANCELLED"}
+
+
+class SHIP_SCENEMODDER_OT_grass_sounds_remove(Operator):
+    bl_idname = "ship_scene_modder.grass_sounds_remove"
+    bl_label = "Remove Sound"
+    bl_description = "Take this sound off the grass"
+    bl_options = {"REGISTER", "UNDO"}
+
+    kind: StringProperty(options={"HIDDEN"})
+    index: IntProperty(options={"HIDDEN"})
+
+    @classmethod
+    def poll(cls, context):
+        return grass_area(context) is not None
+
+    def execute(self, context):
+        getattr(grass_area(context).ship_grass, self.kind).remove(self.index)
+        return {"FINISHED"}
+
+
 def grass_modifications(scene):
     """``(modifications, report lines)`` for every grass area painted for a scene."""
-    plants, total, folder = [], 0, "scenes/nonmq"
+    plants, sounds, total, folder = [], [], 0, "scenes/nonmq"
     for area in sorted((obj for obj in bpy.context.scene.objects if is_area(obj)), key=lambda obj: obj.name):
         settings = area.ship_grass
         if settings.scene != scene or settings.plant is None:
@@ -860,13 +967,22 @@ def grass_modifications(scene):
             "vertices": vertices, "field": field, "sway": settings.sway, "root_blend": settings.root_blend,
             "texture": plant_texture(settings.plant), **look,
         })
+        sounds.append([
+            [_game_sound(entry.sound) for entry in getattr(settings, kind) if entry.sound is not None]
+            for kind, _label, _text in SOUND_KINDS
+        ])
     if not plants:
         return {}, []
     if sum(len(plant["field"]) for plant in plants) > MAX_TRIANGLES:
         raise ValueError("There is too much painted ground in this scene. Paint fewer or smaller grass areas.")
-    return {resource_path(scene, folder): blob_resource(pack_grass(plants))}, [
-        f"{total:,} plants (they need the Artist Hub build of 2S2H)"
-    ]
+    changes = {resource_path(scene, folder): blob_resource(pack_grass(plants))}
+    lines = [f"{total:,} plants (they need the Artist Hub build of 2S2H)"]
+    # Always written, so another mod's sounds never play on this grass.
+    changes[sounds_path(scene, folder)] = blob_resource(pack_sounds(sounds))
+    count = sum(len(kind) for plant in sounds for kind in plant)
+    if count:
+        lines.append(f"{count} grass sounds")
+    return changes, lines
 
 
 def draw_grass(layout, context):
@@ -910,14 +1026,24 @@ def draw_grass(layout, context):
     box.prop(settings, "variation")
     box.prop(settings, "root_blend")
     box.prop(settings, "seed")
+    for kind, label, _text in SOUND_KINDS:
+        column = box.column(align=True)
+        column.label(text=label + ":")
+        for index, entry in enumerate(getattr(settings, kind)):
+            row = column.row(align=True)
+            row.label(text=entry.sound.name if entry.sound else "Missing sound", icon="SOUND")
+            remove = row.operator("ship_scene_modder.grass_sounds_remove", text="", icon="X")
+            remove.kind, remove.index = kind, index
+        column.operator("ship_scene_modder.grass_sounds_add", icon="ADD").kind = kind
     count = int(area.get("ship_grass_count", 0))
     shown = int(area.get("ship_grass_shown", count))
     box.label(text=f"{count:,} plants in the game")
     if shown < count:
-        box.label(text=f"Blender shows {shown:,} of them, to stay quick")
+        box.label(text=f"{shown:,} shown in Blender")
 
 
 def register_properties():
+    bpy.utils.register_class(SHIP_SCENEMODDER_PG_GrassSound)
     bpy.utils.register_class(SHIP_SCENEMODDER_PG_Grass)
     bpy.types.Object.ship_grass = PointerProperty(type=SHIP_SCENEMODDER_PG_Grass)
 
@@ -926,10 +1052,13 @@ def unregister_properties():
     if hasattr(bpy.types.Object, "ship_grass"):
         del bpy.types.Object.ship_grass
         bpy.utils.unregister_class(SHIP_SCENEMODDER_PG_Grass)
+        bpy.utils.unregister_class(SHIP_SCENEMODDER_PG_GrassSound)
 
 
 CLASSES = (
     SHIP_SCENEMODDER_OT_grass_area,
     SHIP_SCENEMODDER_OT_grass_paint,
     SHIP_SCENEMODDER_OT_grass_fill,
+    SHIP_SCENEMODDER_OT_grass_sounds_add,
+    SHIP_SCENEMODDER_OT_grass_sounds_remove,
 )

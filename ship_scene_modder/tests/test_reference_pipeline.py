@@ -2020,6 +2020,22 @@ class ReferencePipelineTests(unittest.TestCase):
 
 
 class PaintedGrassTests(unittest.TestCase):
+    def test_sounds_start_at_once_and_pack_in_plant_order(self):
+        import numpy as np
+        from ..core.grass import SOUND_RATE, pack_sounds, ready_sound
+
+        step = ready_sound(np.concatenate([np.zeros(5000), np.full(100, 0.5)]))
+        self.assertEqual(len(step), 100 + SOUND_RATE // 500)
+        self.assertEqual(step[-1], 16384)
+        data = pack_sounds([([], []), ([], [step])])
+        self.assertEqual(data[:4], b"GSND")
+        self.assertEqual(struct.unpack_from("<7I", data, 4), (2, 2, 0, 0, 0, 1, len(step)))
+        self.assertEqual(len(data), 32 + 2 * len(step))
+        with self.assertRaises(ValueError):
+            ready_sound(np.zeros(100))
+        with self.assertRaises(ValueError):
+            ready_sound(np.ones(SOUND_RATE * 61))
+
     GROUND = [((0, 0, 0), (0, 0, 1000), (1000, 0, 0))]
 
     def test_paint_decides_where_plants_grow(self):
