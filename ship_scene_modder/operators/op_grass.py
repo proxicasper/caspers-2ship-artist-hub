@@ -23,8 +23,10 @@ from ..core.grass import (
 )
 from ..core.o2r import open_o2r
 from ..paths import game_archive
+from .loading import Stepped, draw_loading, finish, redraw_views
+from .op_actors import things_collection
 from .op_export_character import is_new_image_material, material_image
-from .op_ground_mix import scene_mixes, show_both_textures
+from .op_ground_mix import mixes_known, scene_mixes, show_both_textures
 from .op_import_scene import GAME_SCALE
 from .op_moving_bones import blob_resource
 from .op_paint import image_rgba
@@ -421,6 +423,12 @@ def _sizes(settings):
 
 def update_preview(area):
     """Rebuild the plants shown for an area; returns how many there are."""
+    return finish(preview_steps(area))
+
+
+def preview_steps(area):
+    """``update_preview`` in steps, as ``Stepped`` wants them."""
+    yield 0.0, "Placing the plants"
     preview = next((child for child in area.children if child.get("ship_grass_preview")), None)
     if preview is None:
         preview = bpy.data.objects.new(area.name + "_Plants", bpy.data.meshes.new(area.name + "_Plants"))
@@ -430,15 +438,33 @@ def update_preview(area):
         preview.parent = area
     preview.matrix_parent_inverse = area.matrix_world.inverted()
     follow_plant(area)
-    mesh = preview.data
-    mesh.clear_geometry()
+    # Filled before it's shown: Blender draws in between. The plants shown until then stay.
+    before, name = preview.data, area.name + "_Plants"
+    mesh = bpy.data.meshes.new(name)
+    try:
+        grown = yield from _fill_preview(area, preview, mesh)
+        preview.data = mesh
+        bpy.data.meshes.remove(before)
+        mesh.name = name
+    except BaseException:  # also when it's stopped halfway
+        bpy.data.meshes.remove(mesh)
+        raise
+    return grown
+
+
+def _fill_preview(area, preview, mesh):
+    """Put the plants in an empty mesh; returns how many there are in the game."""
     plant = area.ship_grass.plant
     vertices = plant_triangles(plant) if plant is not None and plant.type == "MESH" else []
     image = plant_image(plant)
     preview.hide_set(False)
     settings = area.ship_grass
     blend = settings.root_blend
-    copies = scatter(area_field(area), settings.density, _sizes(settings), settings.seed, settings.variation)
+    copies = scatter(
+        area_field(area), settings.density, _sizes(settings), settings.seed, settings.variation,
+        settings.height_variation,
+    )
+    yield 0.15, "Building the plants"
     grown = len(copies["rank"])
     area["ship_grass_count"] = grown
     most = min(MOST_SHOWN, MOST_SHOWN_VERTICES // max(len(vertices), 1))
@@ -453,26 +479,23 @@ def update_preview(area):
     shape = np.array([v[0] for v in vertices], dtype=np.float64)
     color = np.array([v[1] for v in vertices], dtype=np.float64)[:, :3]
     place, tint = copies["position"], copies["tint"][:, None, :]
-    turn, size, stretch = (copies[name][:, None] for name in ("turn", "size", "stretch"))
+    turn, size = (copies[name][:, None] for name in ("turn", "size"))
     # The same turn about +Y as the engine's.
     x = (shape[:, 0] * np.cos(turn) + shape[:, 2] * np.sin(turn)) * size + place[:, 0:1]
-    y = shape[:, 1] * size * stretch + place[:, 1:2]
+    y = shape[:, 1] * size + place[:, 1:2]
     z = (shape[:, 2] * np.cos(turn) - shape[:, 0] * np.sin(turn)) * size + place[:, 2:3]
     points = np.stack([x, -z, y], axis=-1).reshape(-1, 3) * GAME_SCALE
     count = len(points)
+    yield 0.35, "Building the plants"
     mesh.vertices.add(count)
     mesh.vertices.foreach_set("co", points.astype(np.float32).ravel())
     mesh.loops.add(count)
     mesh.loops.foreach_set("vertex_index", np.arange(count, dtype=np.int32))
     mesh.polygons.add(count // 3)
     mesh.polygons.foreach_set("loop_start", np.arange(0, count, 3, dtype=np.int32))
+    yield 0.55, "Colouring the plants"
     # Beside a picture the colour is a factor, which can be above 1: that takes a float colour.
-    kind = "BYTE_COLOR" if image is None else "FLOAT_COLOR"
-    colors = mesh.color_attributes.get("Color")
-    if colors is not None and colors.data_type != kind:
-        mesh.color_attributes.remove(colors)
-        colors = None
-    colors = colors or mesh.color_attributes.new("Color", kind, "POINT")
+    colors = mesh.color_attributes.new("Color", "BYTE_COLOR" if image is None else "FLOAT_COLOR", "POINT")
     rgba = np.ones((count, 4), dtype=np.float32)
     if image is None:
         rgba[:, :3] = np.clip(color[None] * tint / 255.0, 0.0, 1.0).reshape(-1, 3)
@@ -480,25 +503,26 @@ def update_preview(area):
     else:
         rgba[:, :3] = np.broadcast_to(tint ** 2.2, (shown, len(vertices), 3)).reshape(-1, 3)
         colors.data.foreach_set("color", rgba.ravel())
-        uvs = mesh.uv_layers.get("UVMap") or mesh.uv_layers.new(name="UVMap")
+        uvs = mesh.uv_layers.new(name="UVMap")
         uv = np.array([(v[2][0], 1.0 - v[2][1]) for v in vertices], dtype=np.float32)
         uvs.data.foreach_set("uv", np.tile(uv, (shown, 1)).ravel())
+    yield 0.7, "Colouring the plants"
     if blend > 0.0:
         below = np.ones((count, 4), dtype=np.float32)
         below[:, :3] = np.repeat(copies["ground"], len(vertices), axis=0)
-        layer = mesh.color_attributes.get("Ground") or mesh.color_attributes.new("Ground", "BYTE_COLOR", "POINT")
+        layer = mesh.color_attributes.new("Ground", "BYTE_COLOR", "POINT")
         layer.data.foreach_set("color_srgb", below.ravel())
-        layer = mesh.attributes.get("Height") or mesh.attributes.new("Height", "FLOAT", "POINT")
+        yield 0.8, "Colouring the plants"
+        layer = mesh.attributes.new("Height", "FLOAT", "POINT")
         tall = np.maximum(shape[:, 1], 0.0) / max(shape[:, 1].max(), 1e-6)
         layer.data.foreach_set("value", np.tile(tall, shown).astype(np.float32))
+    yield 0.95, "Showing the plants"
     mesh.update()
     if image is None and blend <= 0.0:
         material = _plant_material()
     else:
         material = _preview_material(preview.name, image, blend)
-    if len(mesh.materials) != 1 or mesh.materials[0] != material:
-        mesh.materials.clear()
-        mesh.materials.append(material)
+    mesh.materials.append(material)
     return grown
 
 
@@ -608,29 +632,80 @@ def _rebuild(name):
         return still
     _waiting.discard(name)
     area = bpy.data.objects.get(name)
-    if is_area(area) and area.mode == "OBJECT":
-        update_preview(area)
+    if not is_area(area) or area.mode != "OBJECT":
+        return None
+    for window in bpy.context.window_manager.windows:
+        view = next((space for space in window.screen.areas if space.type == "VIEW_3D"), None)
+        region = next((part for part in view.regions if part.type == "WINDOW"), None) if view else None
+        if region is not None:
+            with bpy.context.temp_override(window=window, area=view, region=region):
+                if bpy.ops.ship_scene_modder.grass_rebuild("INVOKE_DEFAULT", area=name) == {"CANCELLED"}:
+                    _waiting.add(name)
+                    return 0.3  # something else is at work
+            return None
+    update_preview(area)
     return None
+
+
+class SHIP_SCENEMODDER_OT_grass_rebuild(Stepped, Operator):
+    bl_idname = "ship_scene_modder.grass_rebuild"
+    bl_label = "Show the Plants Again"
+    bl_options = {"INTERNAL"}
+
+    area: StringProperty(options={"HIDDEN", "SKIP_SAVE"})
+
+    def steps(self, _context):
+        area = bpy.data.objects.get(self.area)
+        if is_area(area):
+            yield from preview_steps(area)
+        return {"FINISHED"}
 
 
 class SHIP_SCENEMODDER_PG_GrassSound(PropertyGroup):
     sound: PointerProperty(type=bpy.types.Sound)
 
 
+def _can_be_plant(_settings, obj):
+    return obj.type == "MESH" and not is_area(obj) and not obj.get("ship_grass_preview")
+
+
 class SHIP_SCENEMODDER_PG_Grass(PropertyGroup):
     scene: StringProperty(options={"HIDDEN"})
     folder: StringProperty(options={"HIDDEN"})
     plant: PointerProperty(
-        name="Plant", type=bpy.types.Object, update=_settings_changed,
-        poll=lambda _self, obj: obj.type == "MESH" and not is_area(obj) and not obj.get("ship_grass_preview"),
+        name="Plant", type=bpy.types.Object, update=_settings_changed, poll=_can_be_plant,
         description="The mesh that grows here. Its vertex colours are its colours in the game",
+    )
+    far_plant: PointerProperty(
+        name="Far Plant", type=bpy.types.Object, poll=_can_be_plant,
+        description=(
+            "Optional: a simpler version of your plant, as big as the plant itself, with as few triangles as you can. "
+            "The game shows it far away, and grass with a far plant reaches twice as far"
+        ),
+    )
+    far_from: FloatProperty(
+        name="Far From", default=15.0, min=2.0, soft_max=40.0, max=100.0,
+        description=(
+            "How far from the camera the far plant takes over, in Blender's units (Link is about half a unit tall). "
+            "Closer by when there is a lot of grass in view"
+        ),
     )
     density: FloatProperty(
         name="Density", default=8.0, min=0.1, soft_max=40.0, max=200.0, update=_settings_changed,
         description="Plants on one square metre where the paint is strongest",
     )
-    size_min: FloatProperty(name="Smallest", default=0.8, min=0.05, max=10.0, update=_settings_changed)
-    size_max: FloatProperty(name="Largest", default=1.3, min=0.05, max=10.0, update=_settings_changed)
+    size_min: FloatProperty(
+        name="Smallest", default=0.8, min=0.05, max=10.0, update=_settings_changed,
+        description="Size of the plants where the height is painted blue (1: as modelled)",
+    )
+    size_max: FloatProperty(
+        name="Largest", default=1.3, min=0.05, max=10.0, update=_settings_changed,
+        description="Size of the plants where the height is painted red (1: as modelled)",
+    )
+    height_variation: FloatProperty(
+        name="Height Variation", default=0.15, min=0.0, max=1.0, subtype="FACTOR", update=_settings_changed,
+        description="0: exactly as tall as painted. 1: any size from Smallest to Largest, whatever is painted",
+    )
     variation: FloatProperty(
         name="Colour Variation", default=0.15, min=0.0, max=0.6, subtype="FACTOR", update=_settings_changed
     )
@@ -727,13 +802,14 @@ class SHIP_SCENEMODDER_OT_grass_area(Operator):
         area.select_set(True)
         context.view_layer.objects.active = area
         context.view_layer.update()
-        return bpy.ops.ship_scene_modder.grass_paint()
+        bpy.ops.ship_scene_modder.grass_paint("INVOKE_DEFAULT")
+        return {"FINISHED"}
 
 
 PAINT_MODES = {"PAINT_WEIGHT", "PAINT_VERTEX"}
 LAYERS = (
     ("WHERE", "Where", "Where the plants grow: red is thick, blue is none"),
-    ("HEIGHT", "Height", "How tall they grow: red is tall, blue is short, green as modelled"),
+    ("HEIGHT", "Height", "How tall they grow: red is the largest, blue is the smallest"),
     ("COLOUR", "Colour", "The colour they take on. The colour it starts with leaves the plant's own colours"),
 )
 
@@ -748,7 +824,7 @@ def painting_layer(context):
     return "HEIGHT" if group is not None and group.name == HEIGHT_GROUP else "WHERE"
 
 
-class SHIP_SCENEMODDER_OT_grass_paint(Operator):
+class SHIP_SCENEMODDER_OT_grass_paint(Stepped, Operator):
     bl_idname = "ship_scene_modder.grass_paint"
     bl_label = "Paint Grass"
     bl_description = "Paint the grass. Press again to see the plants"
@@ -764,13 +840,13 @@ class SHIP_SCENEMODDER_OT_grass_paint(Operator):
     def poll(cls, context):
         return grass_area(context) is not None and context.mode in {"OBJECT"} | PAINT_MODES
 
-    def execute(self, context):
+    def steps(self, context):
         area = grass_area(context)
         if context.mode in PAINT_MODES:
             bpy.ops.object.mode_set(mode="OBJECT")
             forget_paint(area)
             area.display_type = "WIRE"
-            count = update_preview(area)
+            count = yield from preview_steps(area)
             self.report({"INFO"}, f"{count:,} plants")
             return {"FINISHED"}
         context.view_layer.objects.active = area
@@ -779,21 +855,132 @@ class SHIP_SCENEMODDER_OT_grass_paint(Operator):
         # Scenes imported before the importer did this.
         path = game_archive(context)
         if path is not None and path.is_file():
-            show_both_textures(area.data.materials, path, f"{area.ship_grass.folder}/{area.ship_grass.scene}")
-        if self.layer == "COLOUR":
-            area.data.color_attributes.active_color = area.data.color_attributes[COLOR_LAYER]
-            bpy.ops.object.mode_set(mode="VERTEX_PAINT")
-            _show_paint(context)
-            if plant_image(area.ship_grass.plant) is not None:
-                # Without their picture, the plants would be plain cards in front of the paint.
-                for child in area.children:
-                    if child.get("ship_grass_preview"):
-                        child.hide_set(True)
-            return {"FINISHED"}
-        area.vertex_groups.active = area.vertex_groups[HEIGHT_GROUP if self.layer == "HEIGHT" else PAINT_GROUP]
+            folder = f"{area.ship_grass.folder}/{area.ship_grass.scene}"
+            if not mixes_known(path, folder):
+                yield 0.1, "Loading the ground's textures", True
+            show_both_textures(area.data.materials, path, folder)
+        _paint_on(context, area, self.layer)
+        return {"FINISHED"}
+
+
+def _paint_on(context, area, layer):
+    """Start painting a layer, also from another one."""
+    if layer == "COLOUR":
+        area.data.color_attributes.active_color = area.data.color_attributes[COLOR_LAYER]
+        bpy.ops.object.mode_set(mode="VERTEX_PAINT")
+        _show_paint(context)
+    else:
+        area.vertex_groups.active = area.vertex_groups[HEIGHT_GROUP if layer == "HEIGHT" else PAINT_GROUP]
         bpy.ops.object.mode_set(mode="WEIGHT_PAINT")
         _show_ground(context)
+    # Without their picture, the plants would be plain cards in front of the colour.
+    hidden = layer == "COLOUR" and plant_image(area.ship_grass.plant) is not None
+    for child in area.children:
+        if child.get("ship_grass_preview"):
+            child.hide_set(hidden)
+
+
+class SHIP_SCENEMODDER_OT_grass_switch(Operator):
+    bl_idname = "ship_scene_modder.grass_switch"
+    bl_label = "Switch Between Where and Height"
+    bl_description = "Keep painting on another layer of the grass"
+    bl_options = {"REGISTER", "UNDO"}
+
+    layer: bpy.props.EnumProperty(
+        items=(("OTHER", "The Other One", "Height while painting Where, and Where while painting Height"), *LAYERS),
+        default="OTHER", options={"SKIP_SAVE"},
+    )
+
+    @classmethod
+    def description(cls, _context, properties):
+        return next((text for key, _label, text in LAYERS if key == properties.layer), (
+            "Switch between painting where the grass grows and how tall it grows, without pressing Done Painting. "
+            "Or press X with the mouse over the 3D view"
+        ))
+
+    @classmethod
+    def poll(cls, context):
+        return painting_layer(context) is not None
+
+    def execute(self, context):
+        now = painting_layer(context)
+        layer = self.layer if self.layer != "OTHER" else "WHERE" if now == "HEIGHT" else "HEIGHT"
+        if layer != now:
+            area = grass_area(context)
+            ensure_layers(area)
+            _paint_on(context, area, layer)
+        name = next(label for key, label, _text in LAYERS if key == layer)
+        self.report({"INFO"}, f"Painting {name}")
+        _banner.show(name.upper())
         return {"FINISHED"}
+
+
+class _Banner:
+    """A word in large letters at the top of the 3D view, for a moment."""
+
+    SHOWN, FADE = 2.0, 0.4  # seconds, the second as part of the first
+
+    def __init__(self):
+        self.text, self.until, self.handle = "", 0.0, None
+        self.timer = self._step  # the same object every time, or Blender doesn't know it again
+
+    def show(self, text):
+        self.text, self.until = text, time.monotonic() + self.SHOWN
+        if self.handle is None:
+            self.handle = bpy.types.SpaceView3D.draw_handler_add(self._draw_view, (), "WINDOW", "POST_PIXEL")
+        if not bpy.app.timers.is_registered(self.timer):
+            bpy.app.timers.register(self.timer)
+        redraw_views()
+
+    def hide(self):
+        if bpy.app.timers.is_registered(self.timer):
+            bpy.app.timers.unregister(self.timer)
+        if self.handle is not None:
+            bpy.types.SpaceView3D.draw_handler_remove(self.handle, "WINDOW")
+            self.handle = None
+
+    def _step(self):
+        redraw_views()
+        left = self.until - time.monotonic()
+        if left > 0.0:
+            return max(left - self.FADE, 0.03)
+        self.hide()
+        return None
+
+    def _draw_view(self):
+        context = bpy.context
+        if painting_layer(context) is None:
+            return
+        # The bars and side panels can lie over the view.
+        view = context.region
+        left, right, top = view.x, view.x + view.width, view.y + view.height
+        for region in context.area.regions:
+            if region.width <= 1 or region.height <= 1:
+                continue  # closed
+            if region.type in {"HEADER", "TOOL_HEADER"} and region.alignment == "TOP":
+                top = min(top, region.y)
+            elif region.type == "TOOLS":
+                left = max(left, region.x + region.width)
+            elif region.type == "UI":
+                right = min(right, region.x)
+        self.draw((left + right) / 2 - view.x, top - view.y, context.preferences.system.ui_scale)
+
+    def draw(self, middle, top, scale):
+        import blf
+
+        alpha = min(max((self.until - time.monotonic()) / self.FADE, 0.0), 1.0)
+        blf.size(0, 56.0 * scale)
+        width, height = blf.dimensions(0, self.text)
+        blf.position(0, middle - width / 2, top - height - 24.0 * scale, 0.0)
+        blf.enable(0, blf.SHADOW)  # readable on bright and dark ground
+        blf.shadow(0, 6, 0.0, 0.0, 0.0, alpha)
+        blf.shadow_offset(0, 0, 0)
+        blf.color(0, 1.0, 1.0, 1.0, alpha)
+        blf.draw(0, self.text)
+        blf.disable(0, blf.SHADOW)
+
+
+_banner = _Banner()
 
 
 class SHIP_SCENEMODDER_OT_grass_fill(Operator):
@@ -810,7 +997,7 @@ class SHIP_SCENEMODDER_OT_grass_fill(Operator):
         if properties.layer == "COLOUR":
             return "Start over with the plant's own colours"
         if properties.layer == "HEIGHT":
-            return "Every plant as tall as it's modelled"
+            return "Every plant halfway between Smallest and Largest"
         return "Grass everywhere" if properties.weight > 0.0 else "No grass anywhere"
 
     @classmethod
@@ -944,28 +1131,50 @@ class SHIP_SCENEMODDER_OT_grass_sounds_remove(Operator):
         return {"FINISHED"}
 
 
+def _far_plant(settings):
+    """The far plant as ``pack_grass`` wants it, or None."""
+    plant = settings.far_plant
+    vertices = plant_triangles(plant) if plant is not None and plant.type == "MESH" else []
+    if not vertices:
+        return None
+    image = plant_image(plant)
+    same = image is not None and image == plant_image(settings.plant) and len(plant_images(plant)) == 1
+    return {
+        "vertices": vertices, "texture": "same" if same else plant_texture(plant),
+        "distance": settings.far_from / GAME_SCALE,
+    }
+
+
 def grass_modifications(scene):
-    """``(modifications, report lines)`` for every grass area painted for a scene."""
+    """``grass_steps`` at once."""
+    return finish(grass_steps(scene))
+
+
+def grass_steps(scene):
+    """``(modifications, report lines)`` for every grass area painted for a scene, in steps."""
     plants, sounds, total, folder = [], [], 0, "scenes/nonmq"
     for area in sorted((obj for obj in bpy.context.scene.objects if is_area(obj)), key=lambda obj: obj.name):
         settings = area.ship_grass
         if settings.scene != scene or settings.plant is None:
             continue
+        yield 0.0, "Writing painted grass"
         forget_paint(area)  # the paint as it is now, even while painting
         follow_plant(area)
         vertices, field = plant_triangles(settings.plant), area_field(area)
         if not vertices or not len(field):
             continue
         folder = settings.folder or folder
+        yield 0.1, "Lighting the grass like the ground"
         field = light_like_ground(field, area)
+        yield 0.6, "Writing painted grass"
         look = {
             "density": settings.density, "size": _sizes(settings), "seed": settings.seed,
-            "variation": settings.variation,
+            "variation": settings.variation, "height_variation": settings.height_variation,
         }
         total += len(scatter(field, **look)["rank"])
         plants.append({
             "vertices": vertices, "field": field, "sway": settings.sway, "root_blend": settings.root_blend,
-            "texture": plant_texture(settings.plant), **look,
+            "texture": plant_texture(settings.plant), "far": _far_plant(settings), **look,
         })
         sounds.append([
             [_game_sound(entry.sound) for entry in getattr(settings, kind) if entry.sound is not None]
@@ -985,10 +1194,22 @@ def grass_modifications(scene):
     return changes, lines
 
 
+def _draw_things(box, area):
+    """The switch for markers where the game's own plants and things stand."""
+    settings, collection = area.ship_grass, things_collection(area.ship_grass.scene)
+    shown = collection is not None and not collection.hide_viewport
+    show = box.operator(
+        "ship_scene_modder.show_things", text="Hide Game Objects" if shown else "Show Game Objects",
+        icon="HIDE_OFF" if shown else "HIDE_ON", depress=shown,
+    )
+    show.scene, show.folder = settings.scene, settings.folder or "scenes/nonmq"
+
+
 def draw_grass(layout, context):
     """The panel's grass box."""
     box = layout.box()
     box.label(text="Painted Grass", icon="OUTLINER_OB_CURVES")
+    draw_loading(box, "ship_scene_modder.grass_paint", "ship_scene_modder.grass_rebuild")
     area = grass_area(context)
     if area is None:
         column = box.column(align=True)
@@ -998,10 +1219,18 @@ def draw_grass(layout, context):
         return
     layer = painting_layer(context)
     if layer is not None:
+        row = box.row(align=True)
+        for key, label, _text in LAYERS:
+            row.operator("ship_scene_modder.grass_switch", text=label, depress=key == layer).layer = key
+        if layer != "COLOUR":
+            toggle = box.operator("ship_scene_modder.grass_switch", text="Toggle Between Where/Height", icon="EVENT_X")
+            toggle.layer = "OTHER"
         label = next(text for key, _label, text in LAYERS if key == layer)
         box.label(text=label.split(":")[0] + ":" if ":" in label else label)
         if ":" in label:
-            box.label(text=label.split(": ")[1].capitalize())
+            lines = box.column(align=True)
+            for line in label.split(": ")[1].split(", "):  # on their own lines, or a narrow panel cuts them off
+                lines.label(text=line.capitalize())
         done = box.operator("ship_scene_modder.grass_paint", text="Done Painting", icon="CHECKMARK", depress=True)
         done.layer = layer
         row = box.row(align=True)
@@ -1012,17 +1241,23 @@ def draw_grass(layout, context):
         else:
             fill = row.operator("ship_scene_modder.grass_fill", text="Start Over")
             fill.layer, fill.weight = layer, 0.5
+        _draw_things(box, area)
         return
+    _draw_things(box, area)
     box.label(text="Paint:")
     row = box.row(align=True)
     for key, label, _text in LAYERS:
         row.operator("ship_scene_modder.grass_paint", text=label, icon="BRUSH_DATA").layer = key
     settings = area.ship_grass
     box.prop(settings, "plant")
+    box.prop(settings, "far_plant")
+    if settings.far_plant is not None:
+        box.prop(settings, "far_from")
     box.prop(settings, "density")
     sizes = box.row(align=True)
     sizes.prop(settings, "size_min")
     sizes.prop(settings, "size_max")
+    box.prop(settings, "height_variation")
     box.prop(settings, "variation")
     box.prop(settings, "root_blend")
     box.prop(settings, "seed")
@@ -1042,13 +1277,25 @@ def draw_grass(layout, context):
         box.label(text=f"{shown:,} shown in Blender")
 
 
+_shortcuts = []
+
+
 def register_properties():
     bpy.utils.register_class(SHIP_SCENEMODDER_PG_GrassSound)
     bpy.utils.register_class(SHIP_SCENEMODDER_PG_Grass)
     bpy.types.Object.ship_grass = PointerProperty(type=SHIP_SCENEMODDER_PG_Grass)
+    keys = bpy.context.window_manager.keyconfigs.addon
+    if keys is not None:  # it can be, without a window
+        # Blender has nothing on X here, and it swaps the two colours in its other paint modes.
+        keymap = keys.keymaps.new(name="Weight Paint", space_type="EMPTY")
+        _shortcuts.append((keymap, keymap.keymap_items.new("ship_scene_modder.grass_switch", "X", "PRESS")))
 
 
 def unregister_properties():
+    _banner.hide()
+    for keymap, item in _shortcuts:
+        keymap.keymap_items.remove(item)
+    _shortcuts.clear()
     if hasattr(bpy.types.Object, "ship_grass"):
         del bpy.types.Object.ship_grass
         bpy.utils.unregister_class(SHIP_SCENEMODDER_PG_Grass)
@@ -1058,6 +1305,8 @@ def unregister_properties():
 CLASSES = (
     SHIP_SCENEMODDER_OT_grass_area,
     SHIP_SCENEMODDER_OT_grass_paint,
+    SHIP_SCENEMODDER_OT_grass_switch,
+    SHIP_SCENEMODDER_OT_grass_rebuild,
     SHIP_SCENEMODDER_OT_grass_fill,
     SHIP_SCENEMODDER_OT_grass_sounds_add,
     SHIP_SCENEMODDER_OT_grass_sounds_remove,

@@ -5,6 +5,7 @@ import re
 from bpy.props import IntProperty
 from bpy.types import Operator
 
+from .op_actors import CLASSES as ACTOR_CLASSES
 from .op_export_scene import CLASSES as EXPORT_CLASSES
 from .op_expression import CLASSES as EXPRESSION_CLASSES
 from .op_material_map import CLASSES as MATERIAL_MAP_CLASSES
@@ -61,7 +62,7 @@ class SHIP_SCENEMODDER_OT_assign_surface_type(Operator):
 
 CLASSES = (
     SCAN_CLASSES + IMPORT_CLASSES + EXPORT_CLASSES + EXPRESSION_CLASSES + PROJECT_CLASSES + PAINT_CLASSES + ANIMATION_CLASSES + MOVING_BONE_CLASSES
-    + MATERIAL_MAP_CLASSES + GRASS_CLASSES
+    + MATERIAL_MAP_CLASSES + GRASS_CLASSES + ACTOR_CLASSES
 ) + (
     SHIP_SCENEMODDER_OT_assign_surface_type,
 )

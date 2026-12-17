@@ -33,15 +33,28 @@ def _resource_tag(archive, name):
 
 
 def scan_archive_assets(archive_path: str | Path) -> List[Dict[str, object]]:
+    """``scan_steps`` at once."""
+    steps = scan_steps(archive_path)
+    while True:
+        try:
+            next(steps)
+        except StopIteration as done:
+            return done.value
+
+
+def scan_steps(archive_path: str | Path):
     """Return full scene/object, character, room, and uncalled display-list targets.
 
     Resources are classified by their OTR type tag rather than their file name,
     so object display lists such as ``gLinkDekuHeadDL`` are found, and every
-    skeleton (``LKSO``) becomes its own character entry.
+    skeleton (``LKSO``) becomes its own character entry. Yields how much is done (0..1).
     """
     groups = {}
     with zipfile.ZipFile(archive_path, "r") as archive:
-        for name in archive.namelist():
+        names = archive.namelist()
+        for index, name in enumerate(names):
+            if index % 2000 == 0:
+                yield 0.7 * index / len(names)
             parts = name.split("/")
             if len(parts) < 3:
                 continue
@@ -87,7 +100,9 @@ def scan_archive_assets(archive_path: str | Path) -> List[Dict[str, object]]:
         character_records = []
         room_roots = []
         mesh_roots = []
-        for (scope, group), entry in sorted(groups.items()):
+        for index, ((scope, group), entry) in enumerate(sorted(groups.items())):
+            if index % 50 == 0:
+                yield 0.7 + 0.3 * index / len(groups)
             display_lists = sorted(entry["display_lists"])
             if not entry["has_vertices"] or not display_lists:
                 continue

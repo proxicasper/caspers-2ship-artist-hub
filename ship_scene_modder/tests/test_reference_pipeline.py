@@ -2019,6 +2019,28 @@ class ReferencePipelineTests(unittest.TestCase):
             self.assertEqual(polygon.dist, distance)
 
 
+class ActorTests(unittest.TestCase):
+    def test_rooms_list_their_actors_and_patches_grow_plants(self):
+        from ..core.actors import parse_room, single_things
+
+        other = b"scenes/x/x_room_00Set_000570"
+        room = bytes(0x40) + struct.pack("<I", 5)
+        room += struct.pack("<iI", 0x18, 1) + struct.pack("<I", len(other)) + other
+        room += struct.pack("<iI2H", 0x0B, 2, 7, 8)
+        room += struct.pack("<ibbB", 0x0A, 0, 0, 1) + struct.pack("<bII", 0, 0, 0)
+        room += struct.pack("<iI", 0x01, 1) + struct.pack("<H6hH", 0x10D, 100, 5, -200, 0, 90 << 7, 0, 0x0A00)
+        room += struct.pack("<i", 0x14)
+        actors, others = parse_room(room)
+        self.assertEqual(others, [other.decode()])
+        self.assertEqual((actors[0]["position"], actors[0]["turn"]), ((100, 5, -200), 90))
+        plants = single_things(actors + actors, lambda x, y, z: 7.0)
+        self.assertEqual(len(plants), 9)
+        self.assertEqual(plants[0]["position"], (100.0, 7.0, -200.0))
+        x, _y, z = plants[1]["position"]
+        self.assertAlmostEqual(x, 100.0)
+        self.assertAlmostEqual(z, -120.0)
+
+
 class PaintedGrassTests(unittest.TestCase):
     def test_sounds_start_at_once_and_pack_in_plant_order(self):
         import numpy as np
@@ -2053,7 +2075,16 @@ class PaintedGrassTests(unittest.TestCase):
         self.assertEqual([round(float(v), 4) for v in (x[0], z[0], plants["turn"][0])], [90.7714, 68.3243, 1.6932])
         painted = scatter(paint_field(self.GROUND, [[1.0] * 3], tint=(2.0, 1.0, 0.0), height=1.0), 5.0, (1, 1), 1, 0.0)
         self.assertEqual(painted["tint"][0].round(3).tolist(), [2.0, 1.0, 0.0])
-        self.assertEqual(painted["stretch"][0], 1.75)
+        self.assertTrue((painted["size"] == 1.0).all())
+        for height, low, high in ((0.0, 0.5, 0.65), (1.0, 1.35, 1.5)):  # blue: the smallest, red: the largest
+            sizes = scatter(paint_field(self.GROUND, [[1.0] * 3], height=height), 5.0, (0.5, 1.5), 1)["size"]
+            self.assertTrue((sizes >= low).all() and (sizes <= high + 1e-9).all())
+        even, any_size = (
+            scatter(paint_field(self.GROUND, [[1.0] * 3], height=1.0), 5.0, (0.5, 1.5), 1, height_variation=part)["size"]
+            for part in (0.0, 1.0)
+        )
+        self.assertTrue((even == 1.5).all())
+        self.assertLess(any_size.min(), 0.7)
         # Bare ground and walls stay bare.
         self.assertEqual(len(paint_field(self.GROUND, [[0.0] * 3])), 0)
         self.assertEqual(len(paint_field([((0, 0, 0), (0, 1000, 0), (1000, 0, 0))], [[1.0] * 3])), 0)
@@ -2075,17 +2106,28 @@ class PaintedGrassTests(unittest.TestCase):
             "vertices": [((0, 0, 0), (1, 2, 3, 0), (0.25, 0.5))] * 3, "texture": (2, 1, bytes(range(8))),
             "field": paint_field(self.GROUND, [[1.0] * 3], ground=(1.0, 0.0, 0.0), lit=False),
             "density": 5.0, "size": (0.5, 1.5), "variation": 0.25, "seed": 7, "root_blend": 0.5,
+            "height_variation": 0.75,
         }])
-        self.assertEqual(len(data), 12 + 36 + 8 + 4 + 3 * 24 + 4 + 76)
+        self.assertEqual(len(data), 12 + 40 + 8 + 4 + 3 * 24 + 4 + 4 + 76)
         self.assertEqual(
-            struct.unpack_from("<4sII6f3I8sI", data),
-            (b"GRAS", 5, 1, 1.0, 0.5, 5.0, 0.5, 1.5, 0.25, 7, 2, 1, bytes(range(8)), 3),
+            struct.unpack_from("<4sII7f3I8sI", data),
+            (b"GRAS", 7, 1, 1.0, 0.5, 5.0, 0.5, 1.5, 0.25, 0.75, 7, 2, 1, bytes(range(8)), 3),
         )
-        self.assertEqual(struct.unpack_from("<3f4B2f", data, 60), (0, 0, 0, 1, 2, 3, 0, 0.25, 0.5))
+        self.assertEqual(struct.unpack_from("<3f4B2f", data, 64), (0, 0, 0, 1, 2, 3, 0, 0.25, 0.5))
         self.assertEqual(
-            struct.unpack_from("<II3f8B3bB", data, 132),
+            struct.unpack_from("<II3f8B3bB", data, 140),
             (1, 0, 0, 0, 0, 64, 64, 64, 128, 255, 0, 0, 0, 0, 127, 0, 255),
         )
+        # With a simpler plant for far away.
+        plant = {
+            "vertices": [((0, 0, 0), (1, 2, 3, 0), (0.25, 0.5))] * 6, "density": 5.0, "size": (0.5, 1.5),
+            "field": paint_field(self.GROUND, [[1.0] * 3]),
+        }
+        far = {"vertices": plant["vertices"][:3], "distance": 1500.0}
+        same = pack_grass([{**plant, "far": {**far, "texture": "same"}}])
+        self.assertEqual(struct.unpack_from("<IfI", same, 12 + 40 + 4 + 6 * 24), (2, 1500.0, 3))
+        own = pack_grass([{**plant, "far": {**far, "texture": (1, 1, bytes(4))}}])
+        self.assertEqual(struct.unpack_from("<If2I4sI", own, 12 + 40 + 4 + 6 * 24), (1, 1500.0, 1, 1, bytes(4), 3))
 
     def test_ground_shown_with_a_second_picture(self):
         import struct

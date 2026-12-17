@@ -7,6 +7,7 @@ import bpy
 from bpy.types import Panel, UIList
 
 from ..core.col_codec import MAX_VERTICES
+from ..operators.loading import draw_loading
 from ..operators.op_export_scene import collision_vertex_count
 from ..operators.op_expression import expression_material
 from ..operators.op_import_scene import import_progress
@@ -221,6 +222,7 @@ class VIEW3D_PT_ship_scene_modder(Panel):
         paths = layout.box()
         paths.label(text="Assets", icon="VIEWZOOM")
         paths.operator("ship_scene_modder.scan_o2r", text="Scan .o2r", icon="VIEWZOOM")
+        draw_loading(paths, "ship_scene_modder.scan_o2r")
 
         paths.label(text="Asset Category")
         paths.row(align=True).prop(settings, "asset_category", expand=True)
@@ -289,6 +291,7 @@ class VIEW3D_PT_ship_scene_modder(Panel):
             paint = layout.box()
             paint.label(text="Textures", icon="BRUSH_DATA")
             paint.operator("ship_scene_modder.export_paint_textures", icon="EXPORT")
+            draw_loading(paint, "ship_scene_modder.export_paint_textures")
             row = paint.row(align=True)
             row.operator("ship_scene_modder.reload_paint_textures", icon="FILE_REFRESH")
             row.operator("ship_scene_modder.open_textures_folder", text="", icon="FILE_FOLDER")
@@ -414,6 +417,7 @@ class VIEW3D_PT_ship_scene_modder(Panel):
             text="Export Mod (.o2r)",
             icon="PACKAGE",
         )
+        draw_loading(exports, "ship_scene_modder.export_scene")
 
         collision = layout.box()
         collision.label(text="Quick Collision Surface Type", icon="MATERIAL")

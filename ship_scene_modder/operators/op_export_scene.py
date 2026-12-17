@@ -23,7 +23,8 @@ from ..paths import PROTECTED_ARCHIVES, game_archive, mods_folder
 from ..properties import is_full_scene, is_static_import
 from ..paths import output_archive as chosen_output_archive
 from ..core.skeleton_parser import parse_object_skeleton
-from .op_grass import grass_modifications
+from .loading import Stepped, part
+from .op_grass import grass_steps
 from .op_export_character import NewTextures, character_modifications, is_new_image_material
 from .op_animation import animation_modifications
 from .op_materials import material_modifications
@@ -223,13 +224,13 @@ def _collision_resource(archive, scene):
     return name, data, parse_collision_header(data)
 
 
-class SHIP_SCENEMODDER_OT_export_scene(Operator):
+class SHIP_SCENEMODDER_OT_export_scene(Stepped, Operator):
     bl_idname = "ship_scene_modder.export_scene"
     bl_label = "Export Mod (.o2r)"
     bl_description = "Write your edits, with the materials as they look in Blender, into a mod archive"
     bl_options = {"REGISTER"}
 
-    def execute(self, context):
+    def steps(self, context):
         settings = context.scene.ship_scene_modder
         scene = settings.scene_name.strip()
         full_scene = is_full_scene(settings)
@@ -276,6 +277,7 @@ class SHIP_SCENEMODDER_OT_export_scene(Operator):
 
         modifications = {}
         report_lines = []
+        yield 0.0, "Opening the game archive", True
         try:
             with open_o2r(base_path) as archive:
                 if export_character or export_animations:
@@ -285,17 +287,20 @@ class SHIP_SCENEMODDER_OT_export_scene(Operator):
                     if skeleton is None:
                         raise ValueError(f"No skeleton found for {scene}")
                 if export_character:
+                    yield 0.1, "Writing the character"
                     character_changes, report_lines = character_modifications(
                         context, archive, scene, skeleton, visual_collection_name
                     )
                     modifications.update(character_changes)
                 if export_animations:
+                    yield 0.3, "Writing animations"
                     animation_changes, animation_lines = animation_modifications(
                         context, archive, skeleton
                     )
                     modifications.update(animation_changes)
                     report_lines.extend(animation_lines)
                 if export_visual:
+                    yield 0.1, "Reading the original scene"
                     # Parse exactly what was imported, so the vertex indices match.
                     target_display_lists = None
                     if not full_scene:
@@ -309,12 +314,14 @@ class SHIP_SCENEMODDER_OT_export_scene(Operator):
                         display_lists=target_display_lists,
                         merge_identical_roots=True,
                     )
+                    yield 0.2, "Comparing your scene with it"
                     mesh_inputs = _visual_mesh_inputs(
                         context, scene_data, scene, visual_collection_name
                     )
                     new_textures, new_materials = _new_scene_materials(
                         context, scene, visual_collection_name, resource_folder
                     )
+                    yield 0.3, "Writing your scene"
                     visual_result = write_back_scene(
                         archive,
                         scene_data,
@@ -340,6 +347,7 @@ class SHIP_SCENEMODDER_OT_export_scene(Operator):
                     )
 
                 if export_collision:
+                    yield 0.45, "Writing collision"
                     collision_name, collision_data, original_header = _collision_resource(
                         archive, scene
                     )
@@ -365,11 +373,12 @@ class SHIP_SCENEMODDER_OT_export_scene(Operator):
                         )
 
                 if settings.asset_kind in {"", "scene", "room"}:
-                    grass_changes, grass_lines = grass_modifications(scene)
+                    grass_changes, grass_lines = yield from part(grass_steps(scene), 0.5, 0.65)
                     modifications.update(grass_changes)
                     report_lines.extend(grass_lines)
 
                 if settings.export_textures:
+                    yield 0.65, "Looking for painted textures"
                     texture_changes, texture_lines = painted_texture_modifications(
                         context, archive
                     )
@@ -377,6 +386,7 @@ class SHIP_SCENEMODDER_OT_export_scene(Operator):
                     report_lines.extend(texture_lines)
 
                 if settings.export_materials:
+                    yield 0.8, "Writing materials"
                     material_changes, material_lines = material_modifications(
                         scene, visual_collection_name, resource_folder, settings.normal_green_flip
                     )
@@ -390,6 +400,7 @@ class SHIP_SCENEMODDER_OT_export_scene(Operator):
             self.report({"WARNING"}, "No changed resources to write")
             return {"CANCELLED"}
 
+        yield 0.9, "Saving the mod"
         output_archive = None
         try:
             output_archive = open_o2r(output_path, "w")

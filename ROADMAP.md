@@ -8,28 +8,22 @@ but the order can change. Ideas and help are welcome; see [CONTRIBUTING.md](CONT
 1. **Testing on Windows, macOS and Blender 4.2**, including normal maps, materials and effects on DirectX 11 and Metal, and
    confirming the scene export path in the game. A Mac is the one thing this project doesn't have, so
    [help from Mac owners](CONTRIBUTING.md#do-you-have-a-mac) is especially welcome.
-2. **Painted grass:** paint where grass, flowers or other small plants should grow in Blender, and the Artist Hub build
-   draws them in the game. First standing still, then swaying in the wind and bending as Link walks through.
+2. **Painted grass and photo mode on Windows and macOS:** both work with OpenGL on Linux; DirectX 11 and Metal come next.
 3. **Better water:** water that gets darker with depth, with moving ripples, sky reflections and sun glints, then foam along
    the shore. An optional effect in the Artist Hub build, starting with the sea, lakes and ponds; rivers, waterfalls and
    wakes behind Link come after.
 4. **Smoother play:** finding the last small stutters. The Problem Log now counts every late picture.
-5. **Hips at any height:** put a character's hips wherever you want and animate from there. You can already move them
-   inside each animation; next, the skeleton itself should keep the height you give it, so the game's animations load at
-   your height, ready for you to animate the legs your way.
-6. **Live reload:** save in Blender and see the change in the running game a moment later, without exporting by hand and
+5. **Live reload:** save in Blender and see the change in the running game a moment later, without exporting by hand and
    restarting.
-7. **Photo mode:** pause, fly the camera, choose the time of day, hide the HUD and save a picture. With depth of field
-   (pick what's in focus and how soft the rest gets) and a slow turntable for showing off characters.
-8. **Audio:** replace the game's audio files with your own: sound effects like footsteps and sword swings, voices, ambience
+6. **Audio:** replace the game's audio files with your own: sound effects like footsteps and sword swings, voices, ambience
    and music. Listen to the originals, pick the one to replace, and export it like any other mod.
-9. **Artist views:** see the game as wireframe, normals, lighting only or collision, to find out why something looks
+7. **Artist views:** see the game as wireframe, normals, lighting only or collision, to find out why something looks
    the way it does.
-10. **Budget meter:** how many triangles and textures your model uses next to the original, in plain words.
-11. **Lights:** place lamps, coloured lights and glowing windows in a room from Blender.
-12. **Set dressing:** place props around a scene and reuse them, instead of modelling everything into the level.
-13. **Particles:** your own fireflies, dust, falling leaves, sparks and magic effects, made with simple sliders.
-14. **Game feel:** sliders for Link's speed, roll, gravity and turning, and optional screen shake and hit pause.
+8. **Budget meter:** how many triangles and textures your model uses next to the original, in plain words.
+9. **Lights:** place lamps, coloured lights and glowing windows in a room from Blender.
+10. **Set dressing:** place props around a scene and reuse them, instead of modelling everything into the level.
+11. **Particles:** your own fireflies, dust, falling leaves, sparks and magic effects, made with simple sliders.
+12. **Game feel:** sliders for Link's speed, roll, gravity and turning, and optional screen shake and hit pause.
 
 ## Later
 
@@ -62,6 +56,8 @@ but the order can change. Ideas and help are welcome; see [CONTRIBUTING.md](CONT
 - Animation editing: load the game's animations in Blender, edit them (or make new ones) and export them over the
   game's. Verified in the game.
 - Longer or shorter bones: move a character's joints and every animation follows. Verified in the game.
+- Hips at any height: move the root and everything above it, and every animation keeps your height. Checked in the game
+  with Link.
 - Helper bones: add control, IK and weighting bones to a character's rig; they're merged away on export.
 - New moving bones (tails, ears, extra joints) on Link and other characters, with a resting pose, blending between
   animations and Link's upper-body animations; drawn by the Artist Hub engine. Verified in the game.
@@ -71,7 +67,7 @@ but the order can change. Ideas and help are welcome; see [CONTRIBUTING.md](CONT
 - Epona: import, and mesh and weight export of her skin body; smooth at any frame rate with the Artist Hub
   engine. Verified in the game.
 - Scene visual and collision export.
-- Project folders, a progress bar while importing, and an export confirmation.
+- Project folders, progress bars for everything that takes a moment, and an export confirmation.
 - Blender materials in the game: normal, metallic, roughness, occlusion and emission maps on a Principled BSDF, as in
   most game engines, on game textures and brand-new materials. In the Artist Hub engine and the extension; waiting for
   testers.
@@ -84,3 +80,9 @@ but the order can change. Ideas and help are welcome; see [CONTRIBUTING.md](CONT
   whole picture.
 - A searchable list in the Export box that shows what your edits replace.
 - NEW badges in the game's menu for what the Artist Hub adds, and a loading bar while shaders are built.
+- Painted grass: paint where your own grass, flowers or other small plants grow in Blender, how tall they are and their
+  colour, and the Artist Hub build draws them in the game, hundreds of thousands if you like. They sway in the wind and
+  bend as Link walks through, with your own sounds for both. Give them a simpler plant for far away to see them across a
+  whole field, and show where the game's own plants and trees stand while you paint. OpenGL only for now.
+- Photo mode: pause the game and fly the camera with Blender's controls. With focal length, depth of field and an album;
+  pictures are saved at your screen's full resolution. OpenGL only for now.

@@ -19,6 +19,7 @@ from ..core.o2r import open_o2r
 from ..core.tex_codec import encode_replacement_texture, write_png_rgba
 from ..paths import game_archive, project_folder, project_subfolder
 from ..properties import is_static_import
+from .loading import Stepped
 from .op_export_character import is_new_image_material, material_image
 from .op_import_scene import _decode_scene_textures, _new_image, _texture_key
 
@@ -167,7 +168,7 @@ def _use_file(image, path):
     return loaded
 
 
-class SHIP_SCENEMODDER_OT_export_paint_textures(Operator):
+class SHIP_SCENEMODDER_OT_export_paint_textures(Stepped, Operator):
     bl_idname = "ship_scene_modder.export_paint_textures"
     bl_label = "Export Textures for Painting"
     bl_description = (
@@ -182,11 +183,12 @@ class SHIP_SCENEMODDER_OT_export_paint_textures(Operator):
         default=False,
     )
 
-    def execute(self, context):
+    def steps(self, context):
         folder = textures_folder(context)
         if folder is None:
             self.report({"ERROR"}, "Save the .blend in a project folder first (New Project)")
             return {"CANCELLED"}
+        yield 0.0, "Reading the game's textures", True
         try:
             with open_o2r(game_archive(context)) as archive:
                 entries = asset_textures(context, archive)
@@ -196,7 +198,8 @@ class SHIP_SCENEMODDER_OT_export_paint_textures(Operator):
         folder.mkdir(parents=True, exist_ok=True)
         names = _file_names(entries)
         written = kept = 0
-        for source, image in entries:
+        for index, (source, image) in enumerate(entries):
+            yield 0.2 + 0.8 * index / len(entries), f"Saving texture {index + 1} of {len(entries)}"
             path = folder / names[_texture_key(source)]
             if path.exists() and not self.overwrite:
                 kept += 1

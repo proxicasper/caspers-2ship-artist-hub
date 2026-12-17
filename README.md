@@ -186,9 +186,11 @@ if you don't want to skip ahead in your playthrough.
   one under the same game bone (a helper in between is fine). The game's animations turn bones by their number.
 - **New bones can move in the game** (tails, ears, extra joints) with the Artist Hub engine build. See
   [New moving bones](#new-moving-bones).
-- **The root bone and the hip height stay put.** The root's position comes from each animation, so it can't move.
-  Animations also set how high the hips are, so longer legs push the feet into the ground and shorter legs make them
-  float.
+- **The hips can be at any height.** In Edit Mode, select the root, the waist and everything above them and move them
+  up or down together with the mesh, then stretch or shorten the legs to reach the floor. The hips stay at your
+  height in every animation. The game's animations were made for the original legs, so load a few to see how the feet
+  land, and edit the ones you'd like to change. Poses like sitting, riding and lying down shift by the same amount.
+  Hidden parts such as masks and swords follow their bone by themselves if you leave them where they are.
 - **A vertex can follow up to two bones.** With the Artist Hub engine, a vertex weighted to several bones is drawn
   between its two strongest ones, mixed by their weights, like Blender's Armature modifier (for example a soft elbow,
   or a tail that bends smoothly). Weights beyond the two strongest are ignored. On a standard 2Ship2Harkinian the

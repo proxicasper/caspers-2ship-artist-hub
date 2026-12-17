@@ -197,13 +197,15 @@ class SHIP_SCENEMODDER_OT_load_animation(Operator):
             with open_o2r(game_archive(context)) as archive:
                 skeleton = _skeleton(archive, armature)
                 animation = parse_animation(archive, self.animation, len(skeleton.limbs))
+            # The floor is where the game has it, whatever the legs are like now.
+            order = armature.get("ship_tpose_euler_order", "ZYX")
+            lift = _ground_lift(skeleton, animation, order, _pose_matrices(armature))
             # Pose with the joints where they are now, so moved joints preview correctly.
             skeleton, rest = edited_skeleton(armature, skeleton)
         except (OSError, ValueError, TypeError) as exc:
             self.report({"ERROR"}, f"Could not read the animation: {exc}")
             return {"CANCELLED"}
         names = list(armature["ship_bone_names"])
-        order = armature.get("ship_tpose_euler_order", "ZYX")
         rest_inverse = [matrix.inverted() for matrix in rest]
         bones = [armature.pose.bones[name] for name in names]
         local = [bone.bone.matrix_local for bone in bones]
@@ -212,7 +214,6 @@ class SHIP_SCENEMODDER_OT_load_animation(Operator):
         # above them: key each game bone relative to its nearest game ancestor.
         parent = game_parents(armature, names)
 
-        lift = _ground_lift(skeleton, animation, order, rest)
         reset_pose(armature)
         label = self.animation.rsplit("/", 1)[-1]
         action = bpy.data.actions.new(label)
@@ -393,6 +394,7 @@ def animation_modifications(context, archive, skeleton):
     if not actions:
         return {}, report
 
+    imported = skeleton
     skeleton, rest = edited_skeleton(armature, skeleton)
     names = list(armature["ship_bone_names"])
     order = armature.get("ship_tpose_euler_order", "ZYX")
@@ -413,7 +415,7 @@ def animation_modifications(context, archive, skeleton):
             original = parse_animation(archive, path, limb_count)
             lift = action.get("ship_ground_lift")
             if lift is None:
-                lift = _ground_lift(skeleton, original, order, rest)
+                lift = _ground_lift(imported, original, order, _pose_matrices(armature))
             _assign(armature, action)
             rotations, roots, parents, moved, scaled, extra = _sample_action(
                 context, armature, action, rest, lift, names, moving

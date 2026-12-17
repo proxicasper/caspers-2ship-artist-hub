@@ -6,18 +6,19 @@ import zipfile
 import bpy
 from bpy.types import Operator
 
-from ..core.asset_catalog import scan_archive_assets
+from ..core.asset_catalog import scan_steps
 from ..paths import game_archive
 from ..properties import apply_asset_selection
+from .loading import Stepped
 
 
-class SHIP_SCENEMODDER_OT_scan_o2r(Operator):
+class SHIP_SCENEMODDER_OT_scan_o2r(Stepped, Operator):
     bl_idname = "ship_scene_modder.scan_o2r"
     bl_label = "Scan .o2r"
     bl_description = "Discover scenes, rooms, objects, and display-list meshes in the archive"
     bl_options = {"REGISTER"}
 
-    def execute(self, context):
+    def steps(self, context):
         settings = context.scene.ship_scene_modder
         archive_path = game_archive(context)
         if archive_path is None:
@@ -28,7 +29,15 @@ class SHIP_SCENEMODDER_OT_scan_o2r(Operator):
             return {"CANCELLED"}
 
         try:
-            records = scan_archive_assets(archive_path)
+            yield 0.0, "Opening the game archive", True
+            steps = scan_steps(archive_path)
+            while True:
+                try:
+                    yield 0.9 * next(steps), "Looking through the game archive"
+                except StopIteration as done:
+                    records = done.value
+                    break
+            yield 0.9, "Listing what's in it"
         except (OSError, ValueError, RuntimeError, zipfile.BadZipFile) as exc:
             self.report({"ERROR"}, f"Could not scan .o2r archive: {exc}")
             return {"CANCELLED"}

@@ -12,9 +12,18 @@ DONE = "ship_mix_texture"  # on a material: the second texture it shows
 _found = {}
 
 
+def _key(path, folder):
+    return str(path), path.stat().st_mtime, folder
+
+
+def mixes_known(path, folder):
+    """Whether ``scene_mixes`` has the answer ready; finding it takes a second."""
+    return _key(path, folder) in _found
+
+
 def scene_mixes(path, folder):
     """``{texture path: (TextureMix, the second picture as (height, width, 4) bytes)}`` of a scene's folder."""
-    key = (str(path), path.stat().st_mtime, folder)
+    key = _key(path, folder)
     if key not in _found:
         result = {}
         with open_o2r(path) as archive:
