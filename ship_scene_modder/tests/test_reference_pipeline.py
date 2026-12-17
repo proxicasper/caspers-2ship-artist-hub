@@ -2019,5 +2019,71 @@ class ReferencePipelineTests(unittest.TestCase):
             self.assertEqual(polygon.dist, distance)
 
 
+class PaintedGrassTests(unittest.TestCase):
+    GROUND = [((0, 0, 0), (0, 0, 1000), (1000, 0, 0))]
+
+    def test_paint_decides_where_plants_grow(self):
+        from ..core.grass import paint_field, scatter
+
+        field = paint_field(self.GROUND, [[1.0] * 3])
+        plants = scatter(field, 5.0, (0.8, 1.2), 1, 0.1)
+        self.assertAlmostEqual(len(plants["rank"]), 250, delta=40)
+        again = scatter(field, 5.0, (0.8, 1.2), 1, 0.1)
+        self.assertTrue(all((plants[name] == again[name]).all() for name in plants))
+        x, y, z = plants["position"].T
+        self.assertTrue((x >= 0).all() and (z >= 0).all() and (x + z <= 1000.01).all() and (y == 0).all())
+        self.assertTrue((plants["size"] >= 0.8).all() and (plants["size"] <= 1.2).all())
+        # The engine makes the same random numbers: changing them here would move its plants away from Blender's.
+        self.assertEqual([round(float(v), 4) for v in (x[0], z[0], plants["turn"][0])], [90.7714, 68.3243, 1.6932])
+        painted = scatter(paint_field(self.GROUND, [[1.0] * 3], tint=(2.0, 1.0, 0.0), height=1.0), 5.0, (1, 1), 1, 0.0)
+        self.assertEqual(painted["tint"][0].round(3).tolist(), [2.0, 1.0, 0.0])
+        self.assertEqual(painted["stretch"][0], 1.75)
+        # Bare ground and walls stay bare.
+        self.assertEqual(len(paint_field(self.GROUND, [[0.0] * 3])), 0)
+        self.assertEqual(len(paint_field([((0, 0, 0), (0, 1000, 0), (1000, 0, 0))], [[1.0] * 3])), 0)
+
+    def test_resource_layout(self):
+        import struct
+        from ..core.grass import pack_grass, paint_field
+
+        data = pack_grass([{
+            "vertices": [((0, 0, 0), (1, 2, 3, 0), (0.25, 0.5))] * 3, "texture": (2, 1, bytes(range(8))),
+            "field": paint_field(self.GROUND, [[1.0] * 3], ground=(1.0, 0.0, 0.0), lit=False),
+            "density": 5.0, "size": (0.5, 1.5), "variation": 0.25, "seed": 7, "root_blend": 0.5,
+        }])
+        self.assertEqual(len(data), 12 + 36 + 8 + 4 + 3 * 24 + 4 + 76)
+        self.assertEqual(
+            struct.unpack_from("<4sII6f3I8sI", data),
+            (b"GRAS", 5, 1, 1.0, 0.5, 5.0, 0.5, 1.5, 0.25, 7, 2, 1, bytes(range(8)), 3),
+        )
+        self.assertEqual(struct.unpack_from("<3f4B2f", data, 60), (0, 0, 0, 1, 2, 3, 0, 0.25, 0.5))
+        self.assertEqual(
+            struct.unpack_from("<II3f8B3bB", data, 132),
+            (1, 0, 0, 0, 0, 64, 64, 64, 128, 255, 0, 0, 0, 0, 127, 0, 255),
+        )
+
+    def test_ground_shown_with_a_second_picture(self):
+        import struct
+        from ..core.ground_mix import list_mixes
+
+        names = {1: "a", 2: "b"}
+        load = lambda key, address, tile: struct.pack(
+            "<12I", 0x20100000, 0, 0, key, 0xF5100000 | address, 0x07000000, 0xF3000000, 0x07000000,
+            0xF5100000 | address, tile << 24, 0xE7000000, 0,
+        )
+        state = struct.pack("<4I", 0xFC272C04, 0x1F0C93FF, 0xFA000040, 0xFFFFFFFF)
+        data = bytes(0x48) + state + load(1, 0, 0) + load(2, 0x100, 1) + struct.pack("<4I", 0x06000204, 0, 0xDF000000, 0)
+        self.assertEqual(
+            [(mix[0], mix[1], round(mix[3], 2), mix[-1]) for mix in list_mixes(data, names)],
+            [("a", "b", 0.25, 2), ("b", "a", 0.75, 2)],
+        )
+        from ..core.ground_mix import _place
+
+        # A second picture four times as big on the ground, and twice as many texels.
+        tile, bigger = (0, 0, 0, 0, 0, 0), (0, 0, 2, 2, 0, 0)
+        self.assertEqual(_place(tile, tile, (32, 32), (32, 32)), (1.0, 0.0, 1.0, 0.0))
+        self.assertEqual(_place(tile, bigger, (32, 32), (64, 64)), (0.125, 0.0, 0.125, 0.875))
+
+
 if __name__ == "__main__":
     unittest.main()

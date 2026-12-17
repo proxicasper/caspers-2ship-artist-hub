@@ -1,0 +1,182 @@
+"""Painted grass: the painted ground and one plant of each kind, as the Artist Hub engine reads them.
+
+No Blender here. The engine grows the plants itself, around the camera, so a scene can have any number of them;
+``scatter`` places the same plants in the same spots for Blender's preview. Positions are in game units with +Y up.
+The engine looks for the resource next to the scene's own files, as ``<scene folder>/<scene>_grass`` (a Blob),
+little-endian:
+
+    char[4] "GRAS", u32 version (5), u32 plant count, then for each plant:
+      f32 sway (0..1), f32 root blend: how far up the plant the ground's colour fades out (0: not at all, 1: at the top)
+      f32 density (plants per 100 x 100 units where the paint is full), f32 smallest, f32 largest, f32 variation
+      u32 seed
+      u32 width, u32 height of its picture (0, 0: none), then its pixels: u8 RGBA, top row first
+      u32 vertex count (three per triangle); each: f32 position[3], u8 colour[4] (RGB, sway weight), f32 uv[2]
+      u32 triangle count of the painted ground; each: u32 id (its random numbers come from it), then three corners:
+        f32 position[3]
+        u8 tint[3] (what the plant's colour is multiplied with: 64 = 1, 255 is about 4)
+        u8 height (0: a quarter as tall as modelled, 128: as modelled, 255: 1.75 times)
+        u8 ground[3] (its RGB), u8 light (255: the ground is lit by the game, 0: its light is painted on)
+        i8 normal[3] (the ground's, 127 = 1), u8 where (how thickly the plants grow)
+
+A plant with a picture shows the picture times the tint, where the picture's alpha is at least half.
+"""
+
+import math
+import random
+import struct
+
+import numpy as np
+
+MAGIC = b"GRAS"
+VERSION = 5
+TINT_ONE = 64
+MAX_TRIANGLES = 400000  # of painted ground in one scene; the engine reads no more
+
+CORNER = np.dtype([
+    ("position", "<f4", 3), ("tint", "u1", 3), ("height", "u1"), ("ground", "u1", 3), ("light", "u1"),
+    ("normal", "i1", 3), ("where", "u1"),
+])
+TRIANGLE = np.dtype([("id", "<u4"), ("corners", CORNER, 3)])
+
+
+def resource_path(scene: str, resource_folder: str = "scenes/nonmq") -> str:
+    return f"{resource_folder}/{scene}/{scene}_grass"
+
+
+def _bytes(values):
+    return np.clip(np.rint(values), 0, 255).astype(np.uint8)
+
+
+def paint_field(corners, where, tint=1.0, height=0.5, ground=0.0, lit=True, normal=(0.0, 1.0, 0.0), steepest=45.0):
+    """The painted ground as ``TRIANGLE`` records, without the triangles nothing grows on.
+
+    Arrays with one row per triangle and one column per corner: ``corners`` positions, ``where`` and ``height``
+    0..1 (height 0.5: as modelled), ``tint`` factors, ``ground`` RGB 0..1, ``lit`` and ``normal``."""
+    corners = np.asarray(corners, dtype=np.float32)
+    field = np.zeros(len(corners), dtype=TRIANGLE)
+    field["id"] = np.arange(len(corners))
+    put = field["corners"]
+    put["position"] = corners
+    put["where"] = _bytes(np.asarray(where) * 255.0)
+    put["tint"] = _bytes(np.asarray(tint) * TINT_ONE)
+    put["height"] = _bytes(np.asarray(height) * 255.0)
+    put["ground"] = _bytes(np.asarray(ground) * 255.0)
+    put["light"] = np.where(lit, 255, 0)
+    put["normal"] = np.clip(np.rint(np.asarray(normal) * 127.0), -127, 127)
+    across = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    doubled = np.linalg.norm(across, axis=1)
+    flat = across[:, 1] >= math.cos(math.radians(steepest)) * doubled
+    return field[(put["where"].max(axis=1) > 0) & (doubled > 1e-3) & flat]
+
+
+def _mix(value):
+    value = value ^ (value >> np.uint32(16))
+    value = value * np.uint32(0x7FEB352D)
+    value = value ^ (value >> np.uint32(15))
+    value = value * np.uint32(0x846CA68B)
+    return value ^ (value >> np.uint32(16))
+
+
+def _chances(seed, ids, index, count):
+    """``count`` random numbers 0..1 for each plant; the engine's Grass.cpp makes the same ones."""
+    step = np.uint32(0x9E3779B9)
+    plant = _mix(_mix(np.uint32(seed * 0x9E3779B1 & 0xFFFFFFFF) + ids + np.uint32(1)) + index * step)
+    return [_mix(plant + np.uint32((k + 1) * 0x9E3779B9 & 0xFFFFFFFF)) / 4294967296.0 for k in range(count)]
+
+
+def scatter(field, density, size=(0.8, 1.2), seed=0, variation=0.15):
+    """Where the engine grows its plants on a ``paint_field``: a dict of arrays with a row for each plant.
+
+    ``position``, ``turn`` (radians about +Y), ``size``, ``tint`` (factors), ``stretch`` (upward), ``ground`` (RGB
+    0..1) and ``rank`` (0..1 at random). The same input always gives the same plants, and painting one triangle
+    doesn't move the plants on the others."""
+    with np.errstate(over="ignore"):
+        position = field["corners"]["position"].astype(np.float64)
+        a, u, v = position[:, 0], position[:, 1] - position[:, 0], position[:, 2] - position[:, 0]
+        expected = np.linalg.norm(np.cross(u, v), axis=1) * 0.5 / 10000.0 * density
+        extra, = _chances(seed, field["id"], np.zeros(len(field), dtype=np.uint32), 1)
+        counts = np.floor(expected).astype(np.int64)
+        counts += extra < expected - counts
+        row = np.repeat(np.arange(len(field)), counts)
+        index = np.arange(len(row)) - np.repeat(np.cumsum(counts) - counts, counts)
+        s, t, keep, turn, grow, light, warm, rank = _chances(
+            seed, field["id"][row], index.astype(np.uint32) + np.uint32(1), 8
+        )
+    over = s + t > 1.0
+    s, t = np.where(over, 1.0 - s, s), np.where(over, 1.0 - t, t)
+
+    def here(name):
+        values = field["corners"][name][row].astype(np.float64)
+        parts = (1.0 - s - t, s, t)
+        if values.ndim == 3:
+            parts = [part[:, None] for part in parts]
+        return sum(part * values[:, k] for k, part in enumerate(parts))
+
+    weight = here("where") / 255.0
+    level = 1.0 + (light * 2.0 - 1.0) * variation
+    shift = (warm * 2.0 - 1.0) * variation * 0.5
+    result = {
+        "position": a[row] + u[row] * s[:, None] + v[row] * t[:, None],
+        "turn": turn * math.tau,
+        # Thinly painted edges grow smaller plants, so a patch doesn't end in a wall.
+        "size": (size[0] + (size[1] - size[0]) * grow) * (0.6 + 0.4 * weight),
+        "tint": here("tint") / TINT_ONE * np.stack([level * (1.0 + shift), level, level * (1.0 - shift)], axis=1),
+        "stretch": 0.25 + 1.5 * here("height") / 255.0,
+        "ground": here("ground") / 255.0,
+        "rank": rank,
+    }
+    return {name: values[keep < weight] for name, values in result.items()}
+
+
+def pack_grass(plants) -> bytes:
+    """``plants``: dicts with ``vertices`` [(position, rgba bytes, uv)], ``field`` (``paint_field``), ``density``,
+    ``size``, ``seed``, ``variation``, ``sway``, ``root_blend`` and ``texture`` (width, height, RGBA bytes) or None."""
+    data = bytearray(MAGIC + struct.pack("<II", VERSION, len(plants)))
+    for plant in plants:
+        vertices, field = plant["vertices"], plant["field"]
+        if not vertices or len(vertices) % 3:
+            raise ValueError("A plant needs at least one triangle")
+        width, height, pixels = plant.get("texture") or (0, 0, b"")
+        if len(pixels) != width * height * 4:
+            raise ValueError("The plant's picture is incomplete")
+        data += struct.pack(
+            "<6fI2I", plant.get("sway", 1.0), plant.get("root_blend", 0.0), plant["density"], *plant["size"],
+            plant.get("variation", 0.0), plant.get("seed", 0), width, height,
+        )
+        data += pixels
+        data += struct.pack("<I", len(vertices))
+        for position, color, uv in vertices:
+            data += struct.pack("<3f4B2f", *position, *color, *uv)
+        data += struct.pack("<I", len(field)) + field.tobytes()
+    return bytes(data)
+
+
+def default_tuft(blades=7, height=24.0, seed=3):
+    """A simple tuft of pointed blades: ``[(position, rgba 0..1)]``, three per triangle, +Y up."""
+    chance = random.Random(seed)
+    root, middle, tip = (0.10, 0.22, 0.05), (0.24, 0.44, 0.10), (0.55, 0.70, 0.24)
+    vertices = []
+    for index in range(blades):
+        around = (index + chance.random() * 0.6) / blades * math.tau
+        out = (math.cos(around), math.sin(around))
+        side = (-out[1], out[0])
+        tall = height * (0.65 + 0.35 * chance.random())
+        start, lean, width = 2.5 * chance.random(), tall * (0.2 + 0.3 * chance.random()), 1.5
+
+        def point(forward, up, across):
+            return (out[0] * forward + side[0] * across, up, out[1] * forward + side[1] * across)
+
+        low = point(start, 0.0, -width), point(start, 0.0, width)
+        half = start + lean * 0.35
+        mid = point(half, tall * 0.55, -width * 0.75), point(half, tall * 0.55, width * 0.75)
+        end = point(start + lean, tall, 0.0)
+        for corner, color, sway in (
+            (low[0], root, 0.0), (low[1], root, 0.0), (mid[1], middle, 0.45),
+            (low[0], root, 0.0), (mid[1], middle, 0.45), (mid[0], middle, 0.45),
+            (mid[0], middle, 0.45), (mid[1], middle, 0.45), (end, tip, 1.0),
+        ):
+            vertices.append((corner, color + (sway,)))
+    return vertices
+
+
+__all__ = ["MAX_TRIANGLES", "default_tuft", "pack_grass", "paint_field", "resource_path", "scatter"]

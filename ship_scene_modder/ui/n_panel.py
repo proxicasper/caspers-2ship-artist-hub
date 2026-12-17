@@ -13,6 +13,7 @@ from ..operators.op_import_scene import import_progress
 from ..operators.op_material_map import CHANNELS, channel_image, has_material_map, principled
 from ..operators.op_paint import normal_map_label, normal_map_material
 from ..operators.op_animation import animation_target, character_armature
+from ..operators.op_grass import draw_grass
 from ..operators.op_moving_bones import draw_bone_toggle, draw_resting_pose
 from ..paths import mods_folder, output_archive, preferences, project_folder
 from ..properties import asset_collection_name, is_full_scene, is_static_import
@@ -349,18 +350,21 @@ class VIEW3D_PT_ship_scene_modder(Panel):
                     "always exported in its T-pose.",
                 )
 
+        if settings.asset_kind in ("", "scene", "room"):
+            draw_grass(layout, context)
+
         exports = layout.box()
         exports.label(text="Export", icon="EXPORT")
         _draw_export_target(exports, context, settings)
-        _draw_labeled_property(exports, settings, "output_o2r", "Output Mod .o2r (optional)")
+        _draw_labeled_property(exports, settings, "output_o2r", "Output Folder (optional)")
+        _draw_labeled_property(exports, settings, "output_name", "File Name (optional)")
         default_output = output_archive(context)
-        if not settings.output_o2r.strip():
-            if default_output is not None:
-                exports.label(text=f"Writes output/{default_output.name}", icon="FILE")
-            else:
-                _draw_wrapped_text(
-                    exports, context, "Create a project or choose an output file to export."
-                )
+        if default_output is not None:
+            exports.label(text=f"Saves as {default_output.name}", icon="FILE")
+        else:
+            _draw_wrapped_text(
+                exports, context, "Create a project, or choose a folder and a file name, to export."
+            )
         exports.prop(settings, "install_to_mods")
         full_scene = is_full_scene(settings)
         static = is_static_import(settings)

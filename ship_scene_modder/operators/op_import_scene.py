@@ -1509,6 +1509,12 @@ class SHIP_SCENEMODDER_OT_import_scene(Operator):
                     decoded_textures,
                     collection_name=visual_collection_name,
                 )
+                if settings.asset_kind in {"", "scene", "room"}:
+                    from .op_ground_mix import show_both_textures
+
+                    show_both_textures(
+                        _visual_obj.data.materials, archive_path, f"{settings.asset_scope or 'scenes/nonmq'}/{scene}"
+                    )
             if collision_header is not None:
                 collision_collection, _collision_obj = _create_collision_collection(
                     context, scene, collision_header

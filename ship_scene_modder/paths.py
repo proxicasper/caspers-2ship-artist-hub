@@ -66,14 +66,27 @@ def project_subfolder(name: str) -> Optional[Path]:
 
 
 def output_archive(context) -> Optional[Path]:
-    """The chosen output, else ``output/<blend name>.o2r`` in the project."""
-    chosen = resolve(context.scene.ship_scene_modder.output_o2r)
-    if chosen is not None:
-        return chosen
-    project = project_folder()
-    if project is None:
-        return None
-    return project / "output" / f"{Path(bpy.data.filepath).stem}.o2r"
+    """The chosen folder and file name; the project's ``output`` folder and the
+    .blend's name fill in whichever is left empty. ``.o2r`` is added to the name."""
+    settings = context.scene.ship_scene_modder
+    folder = resolve(settings.output_o2r)
+    name = settings.output_name.strip()
+    if folder is not None and folder.suffix.lower() == ".o2r":
+        # Older files kept a whole file path here.
+        name = name or folder.name
+        folder = folder.parent
+    if folder is None:
+        project = project_folder()
+        if project is None:
+            return None
+        folder = project / "output"
+    if not name:
+        if not bpy.data.filepath:
+            return None
+        name = Path(bpy.data.filepath).stem
+    if not name.lower().endswith(".o2r"):
+        name += ".o2r"
+    return folder / name
 
 
 __all__ = [

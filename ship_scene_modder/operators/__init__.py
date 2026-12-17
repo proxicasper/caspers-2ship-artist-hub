@@ -13,6 +13,7 @@ from .op_import_scene import CLASSES as IMPORT_CLASSES
 from .op_paint import CLASSES as PAINT_CLASSES
 from .op_animation import CLASSES as ANIMATION_CLASSES
 from .op_moving_bones import CLASSES as MOVING_BONE_CLASSES
+from .op_grass import CLASSES as GRASS_CLASSES
 from .op_scan_o2r import CLASSES as SCAN_CLASSES
 
 
@@ -60,7 +61,7 @@ class SHIP_SCENEMODDER_OT_assign_surface_type(Operator):
 
 CLASSES = (
     SCAN_CLASSES + IMPORT_CLASSES + EXPORT_CLASSES + EXPRESSION_CLASSES + PROJECT_CLASSES + PAINT_CLASSES + ANIMATION_CLASSES + MOVING_BONE_CLASSES
-    + MATERIAL_MAP_CLASSES
+    + MATERIAL_MAP_CLASSES + GRASS_CLASSES
 ) + (
     SHIP_SCENEMODDER_OT_assign_surface_type,
 )

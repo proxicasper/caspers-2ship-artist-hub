@@ -23,6 +23,7 @@ from ..paths import PROTECTED_ARCHIVES, game_archive, mods_folder
 from ..properties import is_full_scene, is_static_import
 from ..paths import output_archive as chosen_output_archive
 from ..core.skeleton_parser import parse_object_skeleton
+from .op_grass import grass_modifications
 from .op_export_character import NewTextures, character_modifications, is_new_image_material
 from .op_animation import animation_modifications
 from .op_materials import material_modifications
@@ -239,6 +240,9 @@ class SHIP_SCENEMODDER_OT_export_scene(Operator):
         export_visual = settings.export_visual and is_static_import(settings)
         resource_folder = settings.asset_scope or "scenes/nonmq"
         export_collision = settings.export_collision and full_scene
+        # Edit Mode and paint changes only reach the mesh once you leave the mode.
+        if context.mode != "OBJECT" and context.active_object is not None:
+            bpy.ops.object.mode_set(mode="OBJECT")
         visual_collection_name = settings.visual_collection_name or f"{scene}_Visual"
         base_path = game_archive(context)
         output_path = chosen_output_archive(context)
@@ -251,7 +255,7 @@ class SHIP_SCENEMODDER_OT_export_scene(Operator):
         if output_path is None:
             self.report(
                 {"ERROR"},
-                "Save the .blend in a project folder (New Project) or choose an output .o2r",
+                "Save the .blend in a project folder (New Project), or choose an output folder and a file name",
             )
             return {"CANCELLED"}
         if output_path.suffix.lower() != ".o2r":
@@ -359,6 +363,11 @@ class SHIP_SCENEMODDER_OT_export_scene(Operator):
                             f"{stats['dropped_degenerate']} degenerate, "
                             f"{stats['out_of_range']} out-of-range faces",
                         )
+
+                if settings.asset_kind in {"", "scene", "room"}:
+                    grass_changes, grass_lines = grass_modifications(scene)
+                    modifications.update(grass_changes)
+                    report_lines.extend(grass_lines)
 
                 if settings.export_textures:
                     texture_changes, texture_lines = painted_texture_modifications(

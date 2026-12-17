@@ -76,13 +76,21 @@ class SHIP_SCENEMODDER_PG_Settings(PropertyGroup):
         options={"HIDDEN"},
     )
     output_o2r: StringProperty(
-        name="Output Mod",
+        name="Output Folder",
         description=(
-            "Where to write the mod archive. Leave empty to use output/<project name>.o2r "
+            "The folder to save the mod in. Leave empty to use the output folder "
             "in the project folder"
         ),
         default="",
-        subtype="FILE_PATH",
+        subtype="DIR_PATH",
+    )
+    output_name: StringProperty(
+        name="File Name",
+        description=(
+            "The mod's file name. .o2r is added for you. Leave empty to use the "
+            "name of the .blend file"
+        ),
+        default="",
     )
     install_to_mods: BoolProperty(
         name="Install into mods folder",

@@ -23,6 +23,9 @@ from .op_material_map import (
 from .op_paint import image_rgba, map_notes
 
 
+MIXED = "Both Textures"  # the last node of a ground's two textures, mixed as the game does by itself
+
+
 def used_materials(collection):
     """Materials that at least one face uses."""
     found = []
@@ -60,7 +63,7 @@ def _check_base_color(shader, material):
         ):
             sources = [part for part in parts if part.node.type != "VERTEX_COLOR"]
     for part in sources:
-        if part.node.type == "VERTEX_COLOR":
+        if part.node.type == "VERTEX_COLOR" or part.node.name == MIXED:
             continue
         if part.node.type != "TEX_IMAGE" or part.node.mute or part.name != "Color":
             raise MaterialError(
