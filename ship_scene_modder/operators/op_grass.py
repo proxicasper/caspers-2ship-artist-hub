@@ -63,10 +63,36 @@ def plant_image(plant):
     return next((image for image in images if image is not None), None)
 
 
-def _bleed(pixels):
-    """Spread the visible parts' colours into the see-through ones, so no dark edge shows around a blade."""
+def _shown(plant, pixels):
+    """Which pixels of its picture the plant shows: on one of its faces, and not see-through. The rest is
+    background, whatever colour it has."""
+    height, width = pixels.shape[:2]
+    solid = pixels[:, :, 3] >= 128
+    uvs = next((layer for layer in plant.data.uv_layers if layer.active_render), None)
+    if uvs is None:
+        return solid
+    plant.data.calc_loop_triangles()
+    corners = np.array([[uvs.data[loop].uv for loop in triangle.loops] for triangle in plant.data.loop_triangles])
+    if not len(corners) or corners.min() < -0.01 or corners.max() > 1.01:
+        return solid  # a repeating picture shows all of it
+    corners = (corners * (1.0, -1.0) + (0.0, 1.0)) * (width, height)
+    on_face = np.zeros((height, width), dtype=bool)
+    for a, b, c in corners:
+        left, top = np.maximum(np.floor(np.minimum(np.minimum(a, b), c)).astype(int), 0)
+        right, bottom = np.ceil(np.maximum(np.maximum(a, b), c)).astype(int)
+        y, x = np.mgrid[top:min(bottom, height), left:min(right, width)] + 0.5
+        sides = [(q[0] - p[0]) * (y - p[1]) - (q[1] - p[1]) * (x - p[0]) for p, q in ((a, b), (b, c), (c, a))]
+        on_face[top:bottom, left:right] |= (
+            np.all([side >= 0.0 for side in sides], axis=0) | np.all([side <= 0.0 for side in sides], axis=0)
+        )
+    shown = solid & on_face
+    return shown if shown.any() else solid
+
+
+def _bleed(pixels, shown):
+    """Spread the colours the plant shows over the rest, so no edge of the background's colour shows around a blade."""
     levels = []
-    alpha = (pixels[:, :, 3:] >= 128).astype(np.float32)
+    alpha = shown[:, :, None].astype(np.float32)
     level = (pixels[:, :, :3].astype(np.float32) * alpha, alpha)
     while True:
         levels.append(level)
@@ -118,7 +144,7 @@ def plant_texture(plant):
         pixels = _pixels(image)
     if not (pixels[:, :, 3] >= 128).any():
         raise ValueError(f"The image {image.name!r} of the grass plant is completely see-through.")
-    return pixels.shape[1], pixels.shape[0], _bleed(pixels).tobytes()
+    return pixels.shape[1], pixels.shape[0], _bleed(pixels, _shown(plant, pixels)).tobytes()
 
 
 def plant_triangles(plant):
@@ -170,7 +196,7 @@ def plant_color(plant):
     image = plant_image(plant)
     if image is not None and image.size[0] and image.size[1]:
         pixels = _pixels(image)
-        seen = pixels[pixels[:, :, 3] >= 128]
+        seen = pixels[_shown(plant, pixels)]
         if len(seen):
             return tuple(float(value) / 255.0 for value in seen[:, :3].mean(axis=0))
     corners = plant_triangles(plant) if plant is not None and plant.type == "MESH" else []
@@ -184,15 +210,29 @@ def ensure_layers(area):
     count = len(area.data.vertices)
     if area.vertex_groups.get(HEIGHT_GROUP) is None:
         area.vertex_groups.new(name=HEIGHT_GROUP).add(range(count), 0.5, "REPLACE")
-    layer = area.data.color_attributes.get(COLOR_LAYER)
-    if layer is not None:
-        # While nothing is painted, the colour keeps up with the plant, which may have changed.
+    if area.data.color_attributes.get(COLOR_LAYER) is None:
+        fill_color(area, plant_color(area.ship_grass.plant))
+        forget_paint(area)
+    follow_plant(area)
+
+
+def follow_plant(area):
+    """Keep the colour paint up with the plant, whose colours may have changed. Painted colours stay as they
+    are: they're the colour the grass should have. Unpainted ground takes the plant's new colour."""
+    layer, image = area.data.color_attributes.get(COLOR_LAYER), plant_image(area.ship_grass.plant)
+    if layer is None or area.ship_grass.plant is None or (image is not None and not image.size[0]):
+        return
+    before, now = area.get("ship_grass_reference"), plant_color(area.ship_grass.plant)
+    if before is not None:
+        before = np.array(before, dtype=np.float32)
+        if np.abs(before - now).max() < 0.5 / 255.0:
+            return
         colors = np.empty(len(layer.data) * 4, dtype=np.float32)
         layer.data.foreach_get("color_srgb", colors)
-        before = np.array(area.get("ship_grass_reference", (-1.0, -1.0, -1.0)), dtype=np.float32)
-        if np.abs(colors.reshape(-1, 4)[:, :3] - before).max(initial=0.0) > 1.5 / 255.0:
-            return
-    fill_color(area, plant_color(area.ship_grass.plant))
+        colors = colors.reshape(-1, 4)
+        colors[np.abs(colors[:, :3] - before).max(axis=1) <= 1.5 / 255.0, :3] = now
+        layer.data.foreach_set("color_srgb", colors.ravel())
+    area["ship_grass_reference"] = list(now)
     forget_paint(area)
 
 
@@ -360,6 +400,7 @@ def update_preview(area):
         area.users_collection[0].objects.link(preview)
         preview.parent = area
     preview.matrix_parent_inverse = area.matrix_world.inverted()
+    follow_plant(area)
     mesh = preview.data
     mesh.clear_geometry()
     plant = area.ship_grass.plant
@@ -781,6 +822,7 @@ def grass_modifications(scene):
         if settings.scene != scene or settings.plant is None:
             continue
         forget_paint(area)  # the paint as it is now, even while painting
+        follow_plant(area)
         vertices, field = plant_triangles(settings.plant), area_field(area)
         if not vertices or not len(field):
             continue
