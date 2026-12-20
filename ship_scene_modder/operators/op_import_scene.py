@@ -306,14 +306,20 @@ def _create_visual_collection(context, scene, scene_data, decoded, collection_na
             (vertex[0] * GAME_SCALE, -vertex[2] * GAME_SCALE, vertex[1] * GAME_SCALE)
             for vertex in scene_data["vertices"]
         ]
-        faces = [tuple(face[:3]) for face in scene_data["faces"]]
+        uv_modes = scene_data.get("uv_modes") or []
+        # Triangles that use a corner twice show nothing, and Blender freezes on them in Edit Mode.
+        shown = [
+            (face, mode) for face, mode in zip(
+                scene_data["faces"], scene_data.get("face_uv_modes") or [None] * len(scene_data["faces"])
+            ) if len(set(face[:3])) == 3
+        ]
+        scene_faces, face_uv_modes = [face for face, _mode in shown], [mode for _face, mode in shown]
+        faces = [tuple(face[:3]) for face in scene_faces]
         mesh.from_pydata(coordinates, [], faces)
         mesh.update()
 
-        uv_modes = scene_data.get("uv_modes") or []
-        face_uv_modes = scene_data.get("face_uv_modes") or [None] * len(scene_data["faces"])
         uv_layer = mesh.uv_layers.new(name="UVMap")
-        for face, polygon, mode_index in zip(scene_data["faces"], mesh.polygons, face_uv_modes):
+        for face, polygon, mode_index in zip(scene_faces, mesh.polygons, face_uv_modes):
             material = scene_data["materials"][face[3]]
             mode = uv_modes[mode_index] if mode_index is not None else None
             for loop_index, vertex_index in zip(polygon.loop_indices, face[:3]):
@@ -336,7 +342,7 @@ def _create_visual_collection(context, scene, scene_data, decoded, collection_na
         original_indices.data.foreach_set("value", list(range(len(coordinates))))
 
         slots = {}
-        for polygon, face, mode_index in zip(mesh.polygons, scene_data["faces"], face_uv_modes):
+        for polygon, face, mode_index in zip(mesh.polygons, scene_faces, face_uv_modes):
             slot_key = (face[3], mode_index)
             if slot_key not in slots:
                 source = scene_data["materials"][face[3]]

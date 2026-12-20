@@ -1,13 +1,16 @@
 """Pure-Python patch/rebuild writer for Fast3D scene geometry."""
 
 import bisect
+import math
 import re
 import struct
 from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
+
+import numpy as np
 
 from .character_writer import (
     NEW_MATERIAL_COMBINER,
@@ -17,7 +20,7 @@ from .character_writer import (
 )
 from .crc64 import crc64
 from .o2r import O2RArchive
-from .uv_mapping import uv_to_raw
+from .uv_mapping import axis_addressing, texel_to_raw, uv_to_raw
 
 
 GAME_SCALE = 0.01
@@ -133,7 +136,7 @@ def _classify_vertices(indices: Sequence[Optional[int]], vertex_count: int, name
 
     if sum(ascending) - sum(duplicate) <= max(8, len(indices) // 4):
         return ascending, None
-    return duplicate, f"{name[-30:]}: originals not in ascending order; only exact repeats detected"
+    return duplicate, f"{name[-30:]}: its vertices were merged or reordered; everything changed is written as new"
 
 
 def _material_index(mesh: MeshInput, polygon: MeshPolygon, materials) -> int:
@@ -200,20 +203,133 @@ def _normal_color(matrix, normal):
     return rgb + (255,)
 
 
-def _repeating_uvs_in_range(raw_uvs, width, height):
+ADDED_TRIANGLE = 56  # bytes: three one-vertex loads and the triangle
+
+
+def _repeating_uvs_in_range(raw_uvs, width, height, mode=None):
     """A triangle's UVs, moved by whole repeats of the texture if they don't fit the game's
     16-bit numbers. None when the triangle alone spans too many repeats."""
     axes = []
     for axis, size in enumerate((width, height)):
         values = [uv[axis] for uv in raw_uvs]
         if max(map(abs, values)) > 32767:
-            period = size * 32
+            clamp_to, texels, mirror = axis_addressing(mode, axis, size)
+            if clamp_to is not None:
+                return None  # it doesn't repeat, so it can't be moved
+            # One repeat, in the numbers the game stores (its texture can be stretched by a scale or shift).
+            none, one = texel_to_raw(mode, 0, 0)[axis], texel_to_raw(mode, texels, texels)[axis]
+            period = (one - none) * (2 if mirror else 1)
             move = round((min(values) + max(values)) / 2 / period) * period
             values = [value - move for value in values]
             if max(map(abs, values)) > 32767:
                 return None
         axes.append(values)
     return list(zip(*axes))
+
+
+def _match_in_place(
+    new_polygons, remaining, kept, objects, vertices0, original_faces, materials, uv_modes,
+    position_tolerance, uv_tolerance, new_material,
+):
+    """Finds original triangles whose vertices were merged or renumbered but which are still where they were.
+
+    ``remaining`` (original triangles not found by their vertex numbers) loses those found here; returns the
+    polygons that are still new. Those found need no change in the game's files, so a triangle is only taken if
+    none of its vertices is moved, or given other UVs, for the sake of another."""
+    touched = set()
+    for obj in objects:
+        for at, index in enumerate(obj["orig_indices"]):
+            if not obj["new"][at] and max(
+                abs(obj["positions"][at][axis] - vertices0[index][axis]) for axis in range(3)
+            ) > position_tolerance:
+                touched.add(index)
+    for obj, polygon in kept:
+        mat_index = _material_index(obj["mesh"], polygon, materials)
+        if mat_index < 0 or len(polygon.loop_uvs) != 3:
+            continue
+        mat = materials[mat_index]
+        if not mat["w"] or not mat["h"]:
+            continue
+        mode = _uv_mode(obj["mesh"], polygon, uv_modes)
+        for at, uv in zip(polygon.vertices, polygon.loop_uvs):
+            index = obj["orig_indices"][at]
+            raw = uv_to_raw(mode, mat["w"], mat["h"], uv[0], uv[1])
+            if max(abs(raw[axis] - vertices0[index][3 + axis]) for axis in range(2)) > uv_tolerance:
+                touched.add(index)
+
+    def cell(points):
+        middle = [sum(point[axis] for point in points) / 3.0 for axis in range(3)]
+        return tuple(math.floor(value / 4.0) for value in middle)
+
+    places = defaultdict(list)
+    for key, indices in remaining.items():
+        for face_index in indices:
+            corners = original_faces[face_index][:3]
+            if not touched.intersection(corners):
+                places[cell([vertices0[i][:3] for i in corners])].append((key, face_index))
+
+    still_new = []
+    for obj, polygon in new_polygons:
+        found = None
+        mat_index = _material_index(obj["mesh"], polygon, materials)
+        if mat_index >= 0 and len(polygon.loop_uvs) == 3 and new_material(obj["mesh"], polygon) is None:
+            mat = materials[mat_index]
+            mode = _uv_mode(obj["mesh"], polygon, uv_modes)
+            points = [obj["positions"][at] for at in polygon.vertices]
+            raw = [
+                uv_to_raw(mode, mat["w"], mat["h"], uv[0], uv[1]) if mat["w"] and mat["h"] else None
+                for uv in polygon.loop_uvs
+            ]
+            x, y, z = cell(points)
+            near = (
+                item for dx in (-1, 0, 1) for dy in (-1, 0, 1) for dz in (-1, 0, 1)
+                for item in places.get((x + dx, y + dy, z + dz), ())
+            )
+            for key, face_index in near:
+                face = original_faces[face_index]
+                if face[3] != mat_index or face_index not in remaining[key]:
+                    continue
+                for turn in range(3):
+                    if all(
+                        max(abs(points[k][axis] - vertices0[face[(k + turn) % 3]][axis]) for axis in range(3))
+                        <= position_tolerance
+                        and (raw[k] is None or max(
+                            abs(raw[k][axis] - vertices0[face[(k + turn) % 3]][3 + axis]) for axis in range(2)
+                        ) <= uv_tolerance)
+                        for k in range(3)
+                    ):
+                        found = (key, face_index)
+                        break
+                if found:
+                    break
+        if found:
+            remaining[found[0]].remove(found[1])
+        else:
+            still_new.append((obj, polygon))
+    return still_new
+
+
+ON_SURFACE = 25.0  # game units from an original surface within which a new triangle counts as part of it
+
+
+def _triangle_distances(point, triangles):
+    """The distance from a point to each triangle (N, 3, 3)."""
+    a, b, c = triangles[:, 0], triangles[:, 1], triangles[:, 2]
+    best = np.full(len(triangles), np.inf)
+    for start, end in ((a, b), (b, c), (c, a)):
+        along = end - start
+        share = np.clip(
+            ((point - start) * along).sum(axis=1) / np.maximum((along * along).sum(axis=1), 1e-9), 0.0, 1.0
+        )
+        best = np.minimum(best, np.linalg.norm(start + along * share[:, None] - point, axis=1))
+    normals = np.cross(b - a, c - a)
+    lengths = np.linalg.norm(normals, axis=1)
+    normals /= np.maximum(lengths, 1e-9)[:, None]
+    inside = lengths > 1e-9
+    for start, end in ((a, b), (b, c), (c, a)):
+        inside &= (np.cross(end - start, point - start) * normals).sum(axis=1) >= -1e-6
+    over = np.abs(((point - a) * normals).sum(axis=1))
+    return np.where(inside, np.minimum(best, over), best)
 
 
 def write_back_scene(
@@ -233,6 +349,7 @@ def write_back_scene(
     output_path: Optional[str | Path] = None,
     new_materials: Optional[Mapping[str, Tuple[str, int, int]]] = None,
     resource_folder: Optional[str] = None,
+    keep_materials: Sequence[int] = (),
 ) -> WriteBackResult:
     """Patch original geometry or rebuild it from mesh data without importing ``bpy``.
 
@@ -242,6 +359,8 @@ def write_back_scene(
     textures, after which that list's texture, combiner and G_TEXTURE state are restored.
 
     ``resource_folder`` is ``scenes/nonmq`` or ``objects`` (default: the parse result's).
+    Triangles with one of ``keep_materials`` (material indices) stay as the game has them,
+    whatever was done to them in the meshes.
     When the parse covered only some root lists (a room or a single mesh), new triangles
     are only placed in lists that draw parsed faces, never in another room's lists.
     """
@@ -334,6 +453,8 @@ def write_back_scene(
             raise ValueError(f"Vertex index is outside vertex_files: {index}")
         return file_name, index - base
 
+    # Corners of the triangles that stay as the game has them must stay put too.
+    held = {index for face in original_faces if face[3] in keep_materials for index in face[:3]}
     warnings = []
     skipped = Counter()
     objects = []
@@ -351,8 +472,27 @@ def write_back_scene(
         for vertex in mesh.vertices:
             point = _transform_point(mesh.matrix_world, vertex.position)
             world_positions.append((point[0] / GAME_SCALE, point[2] / GAME_SCALE, -point[1] / GAME_SCALE))
+        if warning and not rebuild:
+            # Out of order (after Merge by Distance, for one), so the numbers can't be trusted to say what moved:
+            # only a vertex still in its place is the original, and everything else is written anew.
+            originals = {}
+            for at, index in enumerate(orig_indices):
+                if 0 <= index < len(vertices0) and index not in originals and max(
+                    abs(world_positions[at][axis] - vertices0[index][axis]) for axis in range(3)
+                ) <= position_tolerance:
+                    originals[index] = at
+            originals = set(originals.values())
+            is_new = [at not in originals for at in range(len(orig_indices))]
+        elif held and not rebuild:
+            is_new = [
+                new or (index in held and max(
+                    abs(world_positions[at][axis] - vertices0[index][axis]) for axis in range(3)
+                ) > position_tolerance)
+                for at, (new, index) in enumerate(zip(is_new, orig_indices))
+            ]
         objects.append({
             "mesh": mesh,
+            "loose": bool(warning) and not rebuild,
             "orig_indices": orig_indices,
             "new": is_new,
             "positions": world_positions,
@@ -361,7 +501,7 @@ def write_back_scene(
     wanted = defaultdict(list)
     for face_index, face in enumerate(original_faces):
         a, b, c = face[:3]
-        if a != b and b != c and a != c:
+        if a != b and b != c and a != c and face[3] not in keep_materials:
             wanted[_canonical_triangle(a, b, c)].append(face_index)
 
     def _new_material(mesh, polygon):
@@ -380,6 +520,8 @@ def write_back_scene(
                 nontri += 1
                 skipped["polygon is not a triangle"] += 1
                 continue
+            if keep_materials and _material_index(mesh, polygon, materials) in keep_materials:
+                continue
             if any(obj["new"][index] for index in polygon.vertices):
                 new_polygons.append((obj, polygon))
                 continue
@@ -395,17 +537,52 @@ def write_back_scene(
                 # An original triangle moved to another of the scene's materials.
                 new_polygons.append((obj, polygon))
                 continue
+            if obj["loose"] and mat_index >= 0 and len(polygon.loop_uvs) == 3:
+                mat, mode = materials[mat_index], _uv_mode(mesh, polygon, uv_modes)
+                if mat["w"] and mat["h"] and any(
+                    abs(value - vertices0[obj["orig_indices"][at]][3 + axis]) > uv_tolerance
+                    for at, uv in zip(polygon.vertices, polygon.loop_uvs)
+                    for axis, value in enumerate(uv_to_raw(mode, mat["w"], mat["h"], uv[0], uv[1]))
+                ):
+                    new_polygons.append((obj, polygon))
+                    continue
             if used[key] < len(wanted.get(key, ())):
                 used[key] += 1
                 kept.append((obj, polygon))
             else:
                 new_polygons.append((obj, polygon))
 
-    deleted = []
-    for key, original_indices in wanted.items():
-        gone = len(original_indices) - used[key]
-        if gone > 0:
-            deleted.extend(original_indices[-gone:])
+    remaining = {key: list(indices[used[key]:]) for key, indices in wanted.items()}
+    if new_polygons and not rebuild:
+        new_polygons = _match_in_place(
+            new_polygons, remaining, kept, objects, vertices0, original_faces, materials, uv_modes,
+            position_tolerance, uv_tolerance, _new_material,
+        )
+    # Triangles with a corner twice draw nothing: the import leaves them out, and they stay as they are.
+    deleted = [
+        index for indices in remaining.values() for index in indices
+        if len(set(scene_data["faces"][index][:3])) == 3
+    ]
+
+    # Byte-identical lists that several versions of a room each draw for themselves. Their triangles lie on top of
+    # each other, and merging vertices leaves only one of each: what is still there in one is kept in all.
+    same_bytes = defaultdict(list)
+    for name in sorted({source[0] for source in face_src}):
+        data = _read_entry(archive, name)
+        if data is not None:
+            same_bytes[bytes(data[0x40:])].append(name)
+    copies = {name: group for group in same_bytes.values() if len(group) > 1 for name in group}
+    if copies and deleted and not rebuild:
+        gone = set(deleted)
+        present = {
+            (copies[source[0]][0], source[1], source[2])
+            for index, source in enumerate(face_src) if index not in gone and source[0] in copies
+        }
+        deleted = [
+            index for index in deleted
+            if face_src[index][0] not in copies
+            or (copies[face_src[index][0]][0], face_src[index][1], face_src[index][2]) not in present
+        ]
     total_triangles = sum(len(items) for items in wanted.values())
     if (
         total_triangles
@@ -414,8 +591,8 @@ def write_back_scene(
         and not rebuild
     ):
         raise RuntimeError(
-            f"{len(deleted)} of {total_triangles} original triangles would be deleted; "
-            "set force=True only when intentional"
+            f"{len(deleted)} of the game's {total_triangles} original triangles are missing or changed, more than "
+            "half would be deleted. Undo the last big change, or import the scene again"
         )
 
     positions = defaultdict(list)
@@ -458,6 +635,8 @@ def write_back_scene(
                 continue
             patches.setdefault(index, {})["pos"] = rounded
     for index, values in raw_uvs.items():
+        if index in held:
+            continue
         mean = tuple(sum(value[axis] for value in values) / len(values) for axis in range(2))
         spread = max(
             max(value[axis] for value in values) - min(value[axis] for value in values)
@@ -573,6 +752,35 @@ def write_back_scene(
                 best, best_key = display_list, key
         return best
 
+    material_faces = {}
+
+    def surface_display_list(mat_index, center, source_indices):
+        """The list that draws this material's original surface where ``center`` lies, or None. A pool and the
+        waterfall over it can share a texture but be drawn in different ways, and a corner of the one can be nearer
+        than any of the other's."""
+        if mat_index not in material_faces:
+            indices = [index for index, face in enumerate(original_faces) if face[3] == mat_index]
+            material_faces[mat_index] = (
+                [face_src[index][0] for index in indices],
+                np.array([[vertices0[v][:3] for v in original_faces[index][:3]] for index in indices], dtype=np.float64)
+                .reshape(-1, 3, 3),
+            )
+        owners, triangles = material_faces[mat_index]
+        if not owners or any(
+            index in seen_points[display_list] for display_list in candidates(mat_index) for index in source_indices
+        ):
+            return None
+        distances = _triangle_distances(np.asarray(center, dtype=np.float64), triangles)
+        for index in np.argsort(distances, kind="stable"):
+            if distances[index] > ON_SURFACE:
+                return None
+            display_list = owners[index]
+            if display_list in candidates(mat_index) or (
+                plain_end.get(display_list) and texture_switch_block(display_list, mat_index) is not None
+            ):
+                return display_list
+        return None
+
     block_cache = {}
 
     def texture_switch_block(display_list, mat_index):
@@ -684,6 +892,54 @@ def write_back_scene(
             new_material_lists_cache.append(with_combiner or own)
         return new_material_lists_cache[0]
 
+    def pieces(obj, polygon, depth=0):
+        """The triangle, or halves of it where its texture repeats more often than the game's numbers can hold."""
+        mesh = obj["mesh"]
+        new_material = _new_material(mesh, polygon)
+        mat_index = _material_index(mesh, polygon, materials)
+        if len(polygon.loop_uvs) != 3 or depth >= 8 or (new_material is None and mat_index < 0):
+            return [(obj, polygon)]
+        if new_material is not None:
+            _, width, height = new_material
+            mode = new_material_mode(width, height)
+        else:
+            width, height = materials[mat_index]["w"], materials[mat_index]["h"]
+            mode = _uv_mode(mesh, polygon, uv_modes)
+        raw = [uv_to_raw(mode, width, height, uv[0], uv[1]) for uv in polygon.loop_uvs]
+        if _repeating_uvs_in_range(raw, width, height, None if new_material is not None else mode) is not None:
+            return [(obj, polygon)]
+        # Halved at its longest side, so a neighbour that needs it too is halved at the same place.
+        a, b, c = max(
+            ((0, 1, 2), (1, 2, 0), (2, 0, 1)),
+            key=lambda side: math.dist(
+                obj["positions"][polygon.vertices[side[0]]], obj["positions"][polygon.vertices[side[1]]]
+            ),
+        )
+        corners, uvs = polygon.vertices, polygon.loop_uvs
+
+        def half(first, second):
+            return tuple((x + y) / 2.0 for x, y in zip(first, second))
+
+        one, two = mesh.vertices[corners[a]], mesh.vertices[corners[b]]
+        middle = len(mesh.vertices)
+        obj["mesh"] = replace(mesh, vertices=[
+            *mesh.vertices, MeshVertex(half(one.position, two.position), -1, half(one.normal, two.normal))
+        ])
+        obj["orig_indices"] = [*obj["orig_indices"], -1]
+        obj["new"] = [*obj["new"], True]
+        obj["positions"].append(half(obj["positions"][corners[a]], obj["positions"][corners[b]]))
+        uv = half(uvs[a], uvs[b])
+        return [
+            piece
+            for vertices, loop_uvs in (
+                ((corners[a], middle, corners[c]), (uvs[a], uv, uvs[c])),
+                ((middle, corners[b], corners[c]), (uv, uvs[b], uvs[c])),
+            )
+            for piece in pieces(obj, replace(polygon, vertices=vertices, loop_uvs=loop_uvs), depth + 1)
+        ]
+
+    new_polygons = [piece for obj, polygon in new_polygons for piece in pieces(obj, polygon)]
+
     appends = defaultdict(bytearray)
     switched_appends = defaultdict(lambda: defaultdict(bytearray))
     new_material_appends = defaultdict(lambda: defaultdict(bytearray))
@@ -726,7 +982,10 @@ def write_back_scene(
             mat = materials[mat_index]
             texture_width, texture_height = mat["w"], mat["h"]
             uv_mode = _uv_mode(mesh, polygon, uv_modes)
-            display_list = closest_display_list(candidates(mat_index), center, source_indices)
+            display_list = surface_display_list(mat_index, center, source_indices)
+            switched = display_list is not None and display_list not in candidates(mat_index)
+            if display_list is None:
+                display_list = closest_display_list(candidates(mat_index), center, source_indices)
             if display_list is None:
                 display_list = switch_display_list(mat_index, center, source_indices)
                 switched = display_list is not None
@@ -743,13 +1002,14 @@ def write_back_scene(
         raw_uvs = [
             uv_to_raw(uv_mode, texture_width, texture_height, uv[0], uv[1]) for uv in polygon.loop_uvs
         ]
-        if new_material is not None:
-            raw_uvs = _repeating_uvs_in_range(raw_uvs, texture_width, texture_height)
-            if raw_uvs is None:
-                raise ValueError(
-                    f"The material {mesh.materials[polygon.material_index]!r} repeats too many times across "
-                    "one face for the game. Scale that face's UVs down, or cut the face into smaller ones"
-                )
+        raw_uvs = _repeating_uvs_in_range(
+            raw_uvs, texture_width, texture_height, None if new_material is not None else uv_mode
+        )
+        if raw_uvs is None:
+            raise ValueError(
+                f"The material {mesh.materials[polygon.material_index]!r} repeats too many times across "
+                "one face for the game. Scale that face's UVs down, or cut the face into smaller ones"
+            )
         for vertex_index, game_position, raw_uv in zip(polygon.vertices, game_positions, raw_uvs):
             if not obj["new"][vertex_index]:
                 original_index = obj["orig_indices"][vertex_index]
@@ -811,6 +1071,27 @@ def write_back_scene(
         else:
             appends[display_list] += commands
         added_count += 1
+
+    def share(groups, where, get, put):
+        """What was added to one of several identical lists is added once to each of them."""
+        for group in groups:
+            parts = {}
+            for name in group:
+                added = bytes(get(where, name))
+                parts.update(dict.fromkeys(added[at:at + ADDED_TRIANGLE] for at in range(0, len(added), ADDED_TRIANGLE)))
+            if parts:
+                for name in group:
+                    put(where, name, bytearray(b"".join(parts)))
+
+    groups = [group for name, group in copies.items() if group[0] == name]
+    share(groups, appends, lambda where, name: where.get(name, b""), lambda where, name, data: where.update({name: data}))
+    for lists in (switched_appends, new_material_appends):
+        for group in groups:
+            for key in sorted({key for name in group for key in lists.get(name, ())}, key=str):
+                share(
+                    [group], lists, lambda where, name: where.get(name, {}).get(key, b""),
+                    lambda where, name, data: where[name].update({key: data}),
+                )
 
     for display_list, materials_to_switch in switched_appends.items():
         for mat_index, commands in materials_to_switch.items():

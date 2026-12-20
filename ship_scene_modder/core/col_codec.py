@@ -19,6 +19,7 @@ MAX_POLYGONS = 0xFFFF  # 65535
 # Surface type classification thresholds (matching game logic)
 FLOOR_THRESHOLD = 0.5    # ny > 0.5 -> floor
 CEILING_THRESHOLD = -0.8 # ny < -0.8 -> ceiling
+MOST_LEAN = 8.0  # walls that lean less than this from top to bottom are made upright
 # else -> wall
 
 # Quantization constants
@@ -72,6 +73,21 @@ def compute_plane_normal(v0: Tuple[float, float, float],
 def compute_plane_dist(normal: Tuple[float, float, float], point: Tuple[float, float, float]) -> float:
     """Compute plane distance from normal and point on plane."""
     return -(normal[0] * point[0] + normal[1] * point[1] + normal[2] * point[2])
+
+
+def upright_wall(corners, normal):
+    """The ``(normal, plane distance)`` of a wall that leans a little, as if it stood upright, or None if it leans too
+    much. The game takes a leaning wall for ground as well: up to 1 unit past its upper edge it carries on the slope,
+    which can hold Link up 20 units or more above the rock. And Link only climbs walls that are upright. The plane goes
+    through the highest corner, where Link climbs over."""
+    across = math.hypot(normal[0], normal[2])
+    heights = [corner[1] for corner in corners]
+    if across < 1e-6 or (max(heights) - min(heights)) * abs(normal[1]) > MOST_LEAN * across:
+        return None
+    upright = (normal[0] / across, 0.0, normal[2] / across)
+    top = max(heights)
+    offsets = [compute_plane_dist(upright, corner) for corner in corners if corner[1] == top]
+    return upright, sum(offsets) / len(offsets)
 
 
 @dataclass
@@ -461,6 +477,7 @@ def build_collision_from_mesh_with_stats(
     new_polygons = []
     
     orig_info = []
+    untouched = set()  # the game's own faces, which stay exactly as they are
     if original_header:
         for poly in original_header.polygons:
             ia, ib, ic = poly.vertex_indices()
@@ -468,6 +485,7 @@ def build_collision_from_mesh_with_stats(
                 A = original_header.vertices[ia].to_tuple()
                 B = original_header.vertices[ib].to_tuple()
                 C = original_header.vertices[ic].to_tuple()
+                untouched.add(tuple(sorted((A, B, C))))
                 cen = (
                     (A[0] + B[0] + C[0]) / 3.0,
                     (A[1] + B[1] + C[1]) / 3.0,
@@ -515,15 +533,16 @@ def build_collision_from_mesh_with_stats(
             continue
         normal = tuple(component / length for component in cross)
         
-        nx, ny, nz = quantize_normal(*normal)
+        kind = 0 if normal[1] > FLOOR_THRESHOLD else (2 if normal[1] < CEILING_THRESHOLD else 1)
         raw_dist = compute_plane_dist(normal, qva)
+        if kind == 1 and tuple(sorted((qva, qvb, qvc))) not in untouched:
+            normal, raw_dist = upright_wall((qva, qvb, qvc), normal) or (normal, raw_dist)
+        nx, ny, nz = quantize_normal(*normal)
         if abs(raw_dist) > 32767:
             stats["out_of_range"] += 1
             continue
         dist = quantize_dist(raw_dist)
-        
-        kind = 0 if normal[1] > FLOOR_THRESHOLD else (2 if normal[1] < CEILING_THRESHOLD else 1)
-        
+
         if st is None or not (0 <= st < n_types):
             if st is not None:
                 stats["bad_surface_type"] += 1

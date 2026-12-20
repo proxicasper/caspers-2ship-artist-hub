@@ -1,6 +1,5 @@
 """Compact 2Ship Artist Hub panel in the 3D Viewport sidebar."""
 
-import re
 import textwrap
 
 import bpy
@@ -14,7 +13,10 @@ from ..operators.op_import_scene import import_progress
 from ..operators.op_material_map import CHANNELS, channel_image, has_material_map, principled
 from ..operators.op_paint import normal_map_label, normal_map_material
 from ..operators.op_animation import animation_target, character_armature
-from ..operators.op_grass import draw_grass
+from ..operators.op_actors import draw_things
+from ..operators.op_grass import draw_grass, grass_area
+from ..operators.op_surface import draw_surface, is_collision
+from ..operators.op_water import draw_water
 from ..operators.op_moving_bones import draw_bone_toggle, draw_resting_pose
 from ..paths import mods_folder, output_archive, preferences, project_folder
 from ..properties import asset_collection_name, is_full_scene, is_static_import
@@ -354,7 +356,13 @@ class VIEW3D_PT_ship_scene_modder(Panel):
                 )
 
         if settings.asset_kind in ("", "scene", "room"):
+            area = grass_area(context)
+            if area is not None:
+                draw_things(layout, area.ship_grass.scene, area.ship_grass.folder)
+            else:
+                draw_things(layout, settings.scene_name.strip(), settings.asset_scope)
             draw_grass(layout, context)
+            draw_water(layout, context)
 
         exports = layout.box()
         exports.label(text="Export", icon="EXPORT")
@@ -419,35 +427,19 @@ class VIEW3D_PT_ship_scene_modder(Panel):
         )
         draw_loading(exports, "ship_scene_modder.export_scene")
 
-        collision = layout.box()
-        collision.label(text="Quick Collision Surface Type", icon="MATERIAL")
-        active = context.active_object
-        if active is None or active.type != "MESH" or context.mode != "EDIT_MESH":
-            _draw_wrapped_text(
-                collision,
-                context,
-                "Enter Edit Mode on a collision mesh and select faces.",
-            )
-            return
-
-        types = []
-        for material in active.data.materials:
-            if material is None:
-                continue
-            match = re.fullmatch(r"col_type_(\d+)", material.name)
-            if match:
-                types.append(int(match.group(1)))
-        if not types:
-            _draw_wrapped_text(collision, context, "Active mesh has no col_type_NN materials.")
-            return
-
-        grid = collision.grid_flow(row_major=True, columns=4, even_columns=True, even_rows=True)
-        for surface_type in types:
-            button = grid.operator(
-                "ship_scene_modder.assign_surface_type",
-                text=f"{surface_type:02d}",
-            )
-            button.surface_type = surface_type
+        ready = full_scene and bpy.data.collections.get(f"{settings.scene_name.strip()}_Collision")
+        if ready or is_collision(context.active_object):
+            collision = layout.box()
+            collision.label(text="Collision", icon="MOD_PHYSICS")
+            if ready:
+                collision.operator("ship_scene_modder.match_collision", icon="SNAP_FACE")
+                _draw_wrapped_text(
+                    collision,
+                    context,
+                    "Reshape the scene first. The collision then follows it where you changed it.",
+                )
+                collision.separator()
+            draw_surface(collision, context, _draw_wrapped_text)
 
 
 CLASSES = (SHIP_SCENEMODDER_UL_assets, SHIP_SCENEMODDER_UL_export_targets, VIEW3D_PT_ship_scene_modder)

@@ -25,6 +25,8 @@ from ..paths import output_archive as chosen_output_archive
 from ..core.skeleton_parser import parse_object_skeleton
 from .loading import Stepped, part
 from .op_grass import grass_steps
+from .op_actors import moved_rooms
+from .op_water import kept_water_materials, water_steps
 from .op_export_character import NewTextures, character_modifications, is_new_image_material
 from .op_animation import animation_modifications
 from .op_materials import material_modifications
@@ -277,7 +279,12 @@ class SHIP_SCENEMODDER_OT_export_scene(Stepped, Operator):
 
         modifications = {}
         report_lines = []
-        yield 0.0, "Opening the game archive", True
+        if export_collision and export_visual and bpy.data.collections.get(f"{scene}_Collision"):
+            from .op_collision import match_for_export  # it needs this module first
+
+            yield 0.0, "Comparing the collision with your scene", True
+            report_lines.extend(match_for_export(context))
+        yield 0.05, "Opening the game archive", True
         try:
             with open_o2r(base_path) as archive:
                 if export_character or export_animations:
@@ -288,10 +295,11 @@ class SHIP_SCENEMODDER_OT_export_scene(Stepped, Operator):
                         raise ValueError(f"No skeleton found for {scene}")
                 if export_character:
                     yield 0.1, "Writing the character"
-                    character_changes, report_lines = character_modifications(
+                    character_changes, character_lines = character_modifications(
                         context, archive, scene, skeleton, visual_collection_name
                     )
                     modifications.update(character_changes)
+                    report_lines.extend(character_lines)
                 if export_animations:
                     yield 0.3, "Writing animations"
                     animation_changes, animation_lines = animation_modifications(
@@ -329,6 +337,9 @@ class SHIP_SCENEMODDER_OT_export_scene(Stepped, Operator):
                         scene=scene,
                         dry_run=False,
                         new_materials=new_materials,
+                        face_normals=False,  # flat faces stay flat; Shade Smooth is followed
+                        # Better Water finds the game's water by its height to hide it under the water shape.
+                        keep_materials=kept_water_materials(archive, scene, resource_folder, scene_data),
                     )
                     if visual_result.blocked:
                         self.report(
@@ -373,9 +384,20 @@ class SHIP_SCENEMODDER_OT_export_scene(Stepped, Operator):
                         )
 
                 if settings.asset_kind in {"", "scene", "room"}:
+                    moved, moved_lines = moved_rooms(archive, scene, resource_folder)
+                    modifications.update(moved)
+                    report_lines.extend(moved_lines)
                     grass_changes, grass_lines = yield from part(grass_steps(scene), 0.5, 0.65)
                     modifications.update(grass_changes)
                     report_lines.extend(grass_lines)
+                    water_changes, water_lines = yield from part(
+                        water_steps(
+                            scene, archive,
+                            bpy.data.collections.get(settings.visual_collection_name or f"{scene}_Visual"),
+                        ), 0.65, 0.65,
+                    )
+                    modifications.update(water_changes)
+                    report_lines.extend(water_lines)
 
                 if settings.export_textures:
                     yield 0.65, "Looking for painted textures"

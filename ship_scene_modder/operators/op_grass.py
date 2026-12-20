@@ -24,7 +24,6 @@ from ..core.grass import (
 from ..core.o2r import open_o2r
 from ..paths import game_archive
 from .loading import Stepped, draw_loading, finish, redraw_views
-from .op_actors import things_collection
 from .op_export_character import is_new_image_material, material_image
 from .op_ground_mix import mixes_known, scene_mixes, show_both_textures
 from .op_import_scene import GAME_SCALE
@@ -1194,17 +1193,6 @@ def grass_steps(scene):
     return changes, lines
 
 
-def _draw_things(box, area):
-    """The switch for markers where the game's own plants and things stand."""
-    settings, collection = area.ship_grass, things_collection(area.ship_grass.scene)
-    shown = collection is not None and not collection.hide_viewport
-    show = box.operator(
-        "ship_scene_modder.show_things", text="Hide Game Objects" if shown else "Show Game Objects",
-        icon="HIDE_OFF" if shown else "HIDE_ON", depress=shown,
-    )
-    show.scene, show.folder = settings.scene, settings.folder or "scenes/nonmq"
-
-
 def draw_grass(layout, context):
     """The panel's grass box."""
     box = layout.box()
@@ -1241,9 +1229,7 @@ def draw_grass(layout, context):
         else:
             fill = row.operator("ship_scene_modder.grass_fill", text="Start Over")
             fill.layer, fill.weight = layer, 0.5
-        _draw_things(box, area)
         return
-    _draw_things(box, area)
     box.label(text="Paint:")
     row = box.row(align=True)
     for key, label, _text in LAYERS:

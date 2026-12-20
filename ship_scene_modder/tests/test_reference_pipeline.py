@@ -1,6 +1,7 @@
 import math
 import struct
 import tempfile
+import types
 import unittest
 from collections import Counter
 from pathlib import Path
@@ -34,6 +35,9 @@ from ship_scene_modder.core import (
     write_back_scene,
 )
 from ship_scene_modder.core import f3d_writer
+from ship_scene_modder.core.col_codec import CollisionPolygon, SurfaceType, build_collision_from_mesh_with_stats
+from ship_scene_modder.core.collision_match import _slivers, match_collision
+from ship_scene_modder.core.surface_names import PLAIN, SPECIAL, WAYS_OUT, describe, scene_exits, surface_names
 from ship_scene_modder.core.asset_catalog import scan_archive_assets
 from ship_scene_modder.core.character_writer import (
     Corner,
@@ -2040,6 +2044,22 @@ class ActorTests(unittest.TestCase):
         self.assertAlmostEqual(x, 100.0)
         self.assertAlmostEqual(z, -120.0)
 
+    def test_moving_an_actor_changes_only_its_place(self):
+        from ..core.actors import actor_key, animals, move_actors, parse_room, single_things
+
+        entries = [(0x4F, 10, -9, 30, 0, 0x007F, 0, 0x5322), (0x201D, 1, 2, 3, 0, 0, 0, 5), (0x201D, 1, 2, 3, 0, 0, 0, 6)]
+        room = bytes(0x40) + struct.pack("<IiI", 2, 0x01, 3)
+        room += b"".join(struct.pack("<H6hH", *entry) for entry in entries) + struct.pack("<i", 0x14)
+        actors = parse_room(room)[0]
+        self.assertEqual([animals(actor) for actor in actors], ["Fish (5)", None, None])
+        self.assertEqual(len(single_things(actors)), 2)
+        self.assertTrue(all(thing["key"] for thing in single_things(actors)))
+        moved, found = move_actors(room, {actor_key(actors[1]): (-7, 8, 9), "1 2 3 4": (0, 0, 0)})
+        self.assertEqual(found, {actor_key(actors[1])})
+        self.assertEqual([actor["position"] for actor in parse_room(moved)[0]], [(10, -9, 30), (-7, 8, 9), (-7, 8, 9)])
+        back = move_actors(moved, {actor_key(parse_room(moved)[0][1]): (1, 2, 3)})[0]
+        self.assertEqual(back, room)
+
 
 class PaintedGrassTests(unittest.TestCase):
     def test_sounds_start_at_once_and_pack_in_plant_order(self):
@@ -2154,3 +2174,268 @@ class PaintedGrassTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UprightWallTests(unittest.TestCase):
+    """The side of a rock, 100 wide and 40 high, whose foot stands ``lean`` units out."""
+
+    @staticmethod
+    def _wall(lean, original=None):
+        corners = [(0, 0, lean), (100, 0, lean), (0, 40, 0), (100, 40, 0)]
+        faces = [(0, 1, 2), (2, 1, 3)]
+        return build_collision_from_mesh_with_stats(corners, faces, [0, 0], [0, 0], original)[0]
+
+    def test_a_slight_lean_is_made_upright_at_the_upper_edge(self):
+        for polygon in self._wall(2).polygons:
+            self.assertEqual((polygon.nx, polygon.ny, polygon.nz, polygon.dist), (0, 0, 32767, 0))
+
+    def test_a_real_slope_stays(self):
+        self.assertTrue(all(polygon.ny > 1000 for polygon in self._wall(20).polygons))
+
+    def test_the_games_own_walls_stay_as_they_are(self):
+        game = self._wall(2)
+        self.assertTrue(all(polygon.ny > 1000 for polygon in self._wall(2, game).polygons))
+
+
+class SurfaceNameTests(unittest.TestCase):
+    EXITS = [0x6810, 0xD230, 0xD210, 0xFFFF]
+
+    @staticmethod
+    def _scene(commands):
+        return b"\0" * 0x40 + struct.pack("<I", len(commands)) + b"".join(commands)
+
+    def test_exits_are_found_past_the_lights(self):
+        lights = struct.pack("<iI", 0x0C, 2) + bytes(26)
+        listed = struct.pack("<iI4H", 0x13, 4, *self.EXITS)
+        self.assertEqual(scene_exits(self._scene([lights, listed])), self.EXITS)
+
+    def test_unknown_files_have_no_exits(self):
+        self.assertEqual(scene_exits(self._scene([struct.pack("<i", 0x7777)])), [])
+        self.assertEqual(scene_exits(b""), [])
+
+    def _name(self, word0=0, word1=0):
+        return describe(SurfaceType(word0, word1), self.EXITS)
+
+    def test_names(self):
+        self.assertEqual(self._name(1), ("Sand", PLAIN))
+        self.assertEqual(self._name(2, 4 << 21), ("Stone, can be climbed", SPECIAL))
+        self.assertEqual(self._name(1 | 1 << 18 | 32 << 21), ("Sand, current to the north", SPECIAL))
+        self.assertEqual(self._name(0, 1 << 8), ("Way out to Great Bay Coast", WAYS_OUT))
+        self.assertEqual(self._name(0, 2 << 8), ("Way out to East Clock Town", WAYS_OUT))
+        self.assertEqual(self._name(0, 4 << 8), ("Way out to where Link came in", WAYS_OUT))
+        self.assertEqual(self._name(0, 9 << 8), ("Way out to another map", WAYS_OUT))
+
+    def test_same_surfaces_are_one_entry_but_separate_doors_are_not(self):
+        kinds = [SurfaceType(1, 0), SurfaceType(1 | 5 << 11, 0), SurfaceType(0, 2 << 8), SurfaceType(0, 3 << 8)]
+        polygons = [CollisionPolygon(kind, 0, 1 | flag << 13, 2, 0, 0, 0, 0) for kind, flag in (
+            (0, 0), (1, 0), (1, 0), (2, 1), (3, 0),
+        )]
+        header = types.SimpleNamespace(surface_types=kinds, polygons=polygons)
+        self.assertEqual(
+            [(entry.number, entry.name, entry.faces, entry.same, entry.flows) for entry in surface_names(header, self.EXITS)],
+            [
+                (1, "Sand", 3, (0, 1), False),
+                (2, "Way out to East Clock Town (1)", 1, (2,), True),
+                (3, "Way out to East Clock Town (2)", 1, (3,), False),
+            ],
+        )
+
+
+class CollisionMatchTests(unittest.TestCase):
+    """A 4 by 1 strip of ground tiles of 100 units, over collision of two big faces, with an invisible wall."""
+
+    @staticmethod
+    def _ground(heights):
+        triangles = []
+        for x in range(4):
+            a, b = (x * 100, heights[x]), ((x + 1) * 100, heights[x + 1])
+            near, far = [(*point, 0) for point in (a, b)], [(*point, 100) for point in (a, b)]
+            triangles += [(near[0], far[0], near[1]), (near[1], far[0], far[1])]
+        return numpy.array(triangles, dtype=float)
+
+    def _match(self, heights, collision=None, earlier=None, special=None, sand=0):
+        before, now = self._ground([0] * 5), self._ground(heights)
+        floor = numpy.array([
+            [(0, 0, 0), (0, 0, 100), (400, 0, 0)], [(400, 0, 0), (0, 0, 100), (400, 0, 100)],
+            [(0, 0, 0), (0, 300, 0), (0, 0, 100)],
+        ], dtype=float)
+        collision = floor if collision is None else collision
+        earlier = numpy.zeros((0, 3, 3)) if earlier is None else earlier
+        special = numpy.zeros(len(earlier) + len(collision), dtype=bool) if special is None else special
+        return collision, match_collision(
+            before, numpy.full(len(before), 0), now, numpy.full(len(now), sand), floor, collision, numpy.arange(len(collision)), earlier,
+            special,
+        )
+
+    @staticmethod
+    def _floor_area(triangles):
+        return numpy.abs(numpy.cross(
+            triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])[:, 1]).sum() / 2
+
+    def test_nothing_changes_where_nothing_was_reshaped(self):
+        _collision, match = self._match([0] * 5)
+        self.assertTrue(match.keep.all())
+        self.assertEqual(len(match.added), 0)
+
+    def test_follows_the_reshaped_part_and_leaves_no_hole(self):
+        collision, match = self._match([0, 0, 0, 0, 80])
+        self.assertEqual(match.keep.tolist(), [False, False, True])  # the invisible wall stays
+        raised = match.added[match.added[:, :, 1].max(axis=1) > 0]
+        self.assertEqual(sorted(map(str, raised.tolist())), sorted(map(str, self._ground([0, 0, 0, 0, 80])[-2:].tolist())))
+        self.assertGreaterEqual(self._floor_area(match.added), 400 * 100)
+        # The old ground is gone from under the raised end.
+        flat = match.added[match.added[:, :, 1].max(axis=1) == 0]
+        self.assertLessEqual(flat[:, :, 0].mean(axis=1).max(), 340)
+        self.assertTrue((match.source < 2).all())
+
+    def test_again_gives_the_same_and_keeps_a_type_chosen_by_hand(self):
+        collision, first = self._match([0, 0, 50, 0, 0])
+        _collision, second = self._match([0, 0, 50, 0, 0], earlier=first.added)
+        self.assertEqual(first.added.tolist(), second.added.tolist())
+        self.assertEqual(second.source.tolist(), list(range(len(first.added))))
+
+    def test_ways_to_other_maps_do_not_spread(self):
+        special = numpy.array([True, False, False])
+        _collision, match = self._match([0, 0, 0, 0, 300], special=special)
+        raised = match.added[:, :, 1].max(axis=1) > 0
+        self.assertTrue(raised.any())
+        self.assertFalse((special[match.source] & raised).any())
+
+    def test_a_large_new_face_is_cut_at_the_way_out(self):
+        # Ground in one piece, raised at one end, over an exit on the first quarter of it.
+        big = numpy.array([[(0, 0, 0), (0, 0, 400), (800, 0, 0)]], dtype=float)
+        now = big.copy()
+        now[0, 2, 1] = 40
+        way_out = numpy.array([[(0, 0, 0), (0, 0, 400), (200, 0, 0)]], dtype=float)
+        rest = numpy.array([[(200, 0, 0), (0, 0, 400), (800, 0, 0)]], dtype=float)
+        collision = numpy.concatenate((way_out, rest))
+        match = match_collision(
+            big, numpy.zeros(1), now, numpy.zeros(1), collision, collision, numpy.arange(2),
+            numpy.zeros((0, 3, 3)), numpy.array([True, False]),
+        )
+        out = match.added[match.source == 0]
+        self.assertAlmostEqual(self._floor_area(out), self._floor_area(way_out), delta=0.15 * self._floor_area(way_out))
+        self.assertAlmostEqual(self._floor_area(match.added), self._floor_area(big), delta=200)
+        # An earlier match that got it wrong doesn't pass it on.
+        again = match_collision(
+            big, numpy.zeros(1), now, numpy.zeros(1), collision, collision, numpy.arange(2),
+            now, numpy.array([True, True, False]),
+        )
+        self.assertEqual(again.added[again.source == 1].tolist(), out.tolist())
+        self.assertFalse((again.source == 0).any())
+
+    def test_faces_moved_by_hand_do_not_float_over_the_ground(self):
+        floor, _match = self._match([0] * 5)
+        moved = floor.copy()
+        moved[0, 2, 1] = 15
+        _collision, match = self._match([0] * 5, collision=moved)
+        self.assertEqual(match.keep.tolist(), [False, True, True])
+        self.assertEqual(match.added.tolist(), [floor[0].tolist()])
+
+    def test_rounding_does_not_turn_a_strip_of_beach_into_a_wall(self):
+        strip = numpy.array([[(0.0, 0.0, 0.0), (100.0, 0.6, 1.2), (200.0, 0.0, 0.6)]])
+        self.assertTrue(_slivers(strip, numpy.rint(strip)).all())
+        self.assertFalse(_slivers(self._ground([0] * 5), self._ground([0] * 5)).any())
+
+    def test_new_things_of_the_artist_are_solid(self):
+        _collision, match = self._match([0, 0, 0, 0, 80], sand=-1)
+        self.assertTrue((match.added[:, :, 1] == 80).any())
+
+
+class WaterShapeTests(unittest.TestCase):
+    def test_finds_level_water_at_its_height_only(self):
+        from ship_scene_modder.core.water import find_water
+
+        areas = [(0.0, 1000.0, 0.0, 1000.0, 0.0)]
+        triangles = [
+            [(0, 10, 0), (100, 10, 0), (0, 10, 100)],     # see-through water drawn a little above: water
+            [(0, 0, 0), (100, 30, 0), (0, 0, 100)],       # a slope: not
+            [(0, 40, 0), (100, 40, 0), (0, 40, 100)],     # too high: not
+            [(5000, 0, 0), (5100, 0, 0), (5000, 0, 100)],  # outside the area: not
+            [(200, -1, 200), (300, -1, 200), (200, -1, 300)],
+        ]
+        found, surface = find_water(triangles, areas)
+        self.assertEqual(found.tolist(), [0, 4])
+        self.assertEqual(surface.tolist(), [0.0, 0.0])
+
+    def test_level_floors_are_not_water(self):
+        import numpy as np
+        from ship_scene_modder.core.water import find_water
+
+        areas = [(0.0, 1000.0, 0.0, 1000.0, 0.0)]
+        floors = np.array([[(0, 0), (500, 0), (0, 500)]], dtype=float)
+        triangles = [[(10, 0, 10), (60, 0, 10), (10, 0, 60)], [(600, 0, 600), (700, 0, 600), (600, 0, 700)]]
+        found, _surface = find_water(triangles, areas, floors)
+        self.assertEqual(found.tolist(), [1])
+
+    def test_water_materials_and_heights(self):
+        import numpy as np
+        from ship_scene_modder.core.water import mostly_other, surface_at, water_materials
+
+        materials, found = [0] * 10 + [1] * 4 + [2] * 3, np.array([0, 10, 11, 12, 14])
+        self.assertEqual(water_materials(materials, found), {1})
+        self.assertEqual(mostly_other(materials, found), {0})
+        areas = [(0.0, 100.0, 0.0, 100.0, 0.0), (0.0, 100.0, 0.0, 100.0, 29.0)]
+        self.assertEqual(surface_at([(5, -6, 5), (5, 25, 5)], areas).tolist(), [0.0, 29.0])
+        self.assertTrue(np.isnan(surface_at([(900, 0, 5)], areas))[0])
+
+    def test_drawn_corners_go_back_to_the_water_height(self):
+        from ship_scene_modder.core.water import nearest_height
+
+        areas = [(0, 10, 0, 10, 0), (50, 60, 0, 10, 29)]
+        self.assertEqual(nearest_height([3, 0, 24, 400], areas).tolist(), [0, 0, 29, 400])
+        self.assertEqual(nearest_height([3], []).tolist(), [3])
+
+    def test_a_pool_is_told_from_its_waterfall(self):
+        import numpy as np
+
+        from ship_scene_modder.core.water import lies_on_water
+
+        pool = [(0, 28, 0), (50, 28, 0), (0, 28, 50)]
+        dipped = [(0, 28, 0), (50, 28, 0), (0, 5, 50)]
+        fall = [(0, 0, 0), (50, 0, 0), (0, 50, 5)]
+        top = [(0, 900, 0), (50, 900, 0), (0, 900, 50)]
+        away = [pool[0], pool[1], pool[2]]
+        surface = np.array([29.0, 29.0, 29.0, 29.0, np.nan])
+        self.assertEqual(
+            lies_on_water([pool, dipped, fall, top, away], surface).tolist(), [True, True, False, False, False])
+
+    def test_distance_to_a_surface_not_its_corners(self):
+        import numpy as np
+        from ship_scene_modder.core.f3d_writer import _triangle_distances
+
+        pool = [(0, 0, 0), (0, 0, 900), (900, 0, 0)]
+        fall = [(290, 20, 290), (320, 20, 290), (290, 400, 290)]
+        distances = _triangle_distances(np.array([280.0, 0.0, 280.0]), np.array([pool, fall], dtype=float))
+        self.assertAlmostEqual(distances[0], 0.0)
+        self.assertGreater(distances[1], 20.0)
+        outside = _triangle_distances(np.array([-3.0, 4.0, 100.0]), np.array([pool], dtype=float))
+        self.assertAlmostEqual(outside[0], 5.0)
+
+    def test_uvs_move_by_whole_repeats_of_a_shifted_tile(self):
+        from ship_scene_modder.core.f3d_writer import _repeating_uvs_in_range
+
+        mode = {"scale": (65535, 65535), "shift": (2, 3), "origin": (0, 0), "tile_size": (32, 32),
+                "wrap": (0, 0), "mask": (5, 5), "texgen": 0}
+        raw = [(4042, 88449), (45940, 95579), (4881, 40931)]
+        moved = _repeating_uvs_in_range(raw, 32, 32, mode)
+        for axis, period in ((0, 4096), (1, 8192)):
+            offsets = {a[axis] - b[axis] for a, b in zip(raw, moved)}
+            self.assertEqual(len(offsets), 1)
+            self.assertEqual(offsets.pop() % period, 0)
+        self.assertLessEqual(max(abs(value) for uv in moved for value in uv), 32767)
+        clamped = dict(mode, wrap=(2, 2))
+        self.assertIsNone(_repeating_uvs_in_range(raw, 32, 32, clamped))
+
+    def test_packed_shape_layout(self):
+        import struct
+        from ship_scene_modder.core.water import pack_water
+
+        data = pack_water([(1, 2, 3), (4, 5, 6), (7, 8, 9)], [0.0, 0.5, 1.0])
+        self.assertEqual(data[:4], b"WATR")
+        self.assertEqual(struct.unpack_from("<II", data, 4), (1, 3))
+        self.assertEqual(len(data), 12 + 3 * 16)
+        self.assertEqual(struct.unpack_from("<3f", data, 12 + 16), (4.0, 5.0, 6.0))
+        self.assertEqual([data[12 + 12 + 16 * i] for i in range(3)], [0, 128, 255])
+        with self.assertRaises(ValueError):
+            pack_water([(1, 2, 3)], [1.0])
