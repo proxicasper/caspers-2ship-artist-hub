@@ -23,7 +23,8 @@ from ..core.grass import (
 )
 from ..core.o2r import open_o2r
 from ..paths import game_archive
-from .loading import Stepped, draw_loading, finish, redraw_views
+from .grass_preview import SHAPE, fill_points, show_plant
+from .loading import Stepped, busy, draw_loading, finish, redraw_views
 from .op_export_character import is_new_image_material, material_image
 from .op_ground_mix import mixes_known, scene_mixes, show_both_textures
 from .op_import_scene import GAME_SCALE
@@ -36,8 +37,7 @@ HEIGHT_GROUP = "Height"
 COLOR_LAYER = "Grass Colour"
 FINEST = 1.0  # longest edge of a paintable triangle, in Blender units
 MOST_FACES = 80000
-MOST_SHOWN = 60000  # plants in the preview, and their vertices; the game has no such limit
-MOST_SHOWN_VERTICES = 4000000
+MOST_SHOWN = 300000  # plants in the preview; the game has no such limit
 MOST_PIXELS = 2048  # the longest side of a plant's picture; bigger ones are made smaller
 
 
@@ -498,127 +498,27 @@ def preview_steps(area):
 
 def _fill_preview(area, preview, mesh):
     """Put the plants in an empty mesh; returns how many there are in the game."""
-    plant = area.ship_grass.plant
-    vertices = plant_triangles(plant) if plant is not None and plant.type == "MESH" else []
-    image = plant_image(plant)
-    preview.hide_set(False)
     settings = area.ship_grass
-    blend = settings.root_blend
+    plant = settings.plant
+    vertices = plant_triangles(plant) if plant is not None and plant.type == "MESH" else []
+    preview.hide_set(False)
     copies = scatter(
         area_field(area), settings.density, _sizes(settings), settings.seed, settings.variation,
         settings.height_variation,
     )
-    yield 0.15, "Building the plants"
+    yield 0.5, "Building the plants"
     grown = len(copies["rank"])
-    area["ship_grass_count"] = grown
-    most = min(MOST_SHOWN, MOST_SHOWN_VERTICES // max(len(vertices), 1))
-    if grown > most:
-        # An even pick, so the whole field is there, only thinner.
-        chosen = np.argsort(copies["rank"], kind="stable")[:most]
+    # An even pick, so the whole field is there, only thinner.
+    shown = min(round(grown * settings.shown), MOST_SHOWN)
+    if shown < grown:
+        chosen = np.argsort(copies["rank"], kind="stable")[:shown]
         copies = {name: values[chosen] for name, values in copies.items()}
-    shown = len(copies["rank"])
-    area["ship_grass_shown"] = shown
-    if not vertices or not shown:
-        return grown
-    shape = np.array([v[0] for v in vertices], dtype=np.float64)
-    color = np.array([v[1] for v in vertices], dtype=np.float64)[:, :3]
-    place, tint = copies["position"], copies["tint"][:, None, :]
-    turn, size = (copies[name][:, None] for name in ("turn", "size"))
-    # The same turn about +Y as the engine's.
-    x = (shape[:, 0] * np.cos(turn) + shape[:, 2] * np.sin(turn)) * size + place[:, 0:1]
-    y = shape[:, 1] * size + place[:, 1:2]
-    z = (shape[:, 2] * np.cos(turn) - shape[:, 0] * np.sin(turn)) * size + place[:, 2:3]
-    points = np.stack([x, -z, y], axis=-1).reshape(-1, 3) * GAME_SCALE
-    count = len(points)
-    yield 0.35, "Building the plants"
-    mesh.vertices.add(count)
-    mesh.vertices.foreach_set("co", points.astype(np.float32).ravel())
-    mesh.loops.add(count)
-    mesh.loops.foreach_set("vertex_index", np.arange(count, dtype=np.int32))
-    mesh.polygons.add(count // 3)
-    mesh.polygons.foreach_set("loop_start", np.arange(0, count, 3, dtype=np.int32))
-    yield 0.55, "Colouring the plants"
-    # Beside a picture the colour is a factor, which can be above 1: that takes a float colour.
-    colors = mesh.color_attributes.new("Color", "BYTE_COLOR" if image is None else "FLOAT_COLOR", "POINT")
-    rgba = np.ones((count, 4), dtype=np.float32)
-    if image is None:
-        rgba[:, :3] = np.clip(color[None] * tint / 255.0, 0.0, 1.0).reshape(-1, 3)
-        colors.data.foreach_set("color_srgb", rgba.ravel())
-    else:
-        rgba[:, :3] = np.broadcast_to(tint ** 2.2, (shown, len(vertices), 3)).reshape(-1, 3)
-        colors.data.foreach_set("color", rgba.ravel())
-        uvs = mesh.uv_layers.new(name="UVMap")
-        uv = np.array([(v[2][0], 1.0 - v[2][1]) for v in vertices], dtype=np.float32)
-        uvs.data.foreach_set("uv", np.tile(uv, (shown, 1)).ravel())
-    yield 0.7, "Colouring the plants"
-    if blend > 0.0:
-        below = np.ones((count, 4), dtype=np.float32)
-        below[:, :3] = np.repeat(copies["ground"], len(vertices), axis=0)
-        layer = mesh.color_attributes.new("Ground", "BYTE_COLOR", "POINT")
-        layer.data.foreach_set("color_srgb", below.ravel())
-        yield 0.8, "Colouring the plants"
-        layer = mesh.attributes.new("Height", "FLOAT", "POINT")
-        tall = np.maximum(shape[:, 1], 0.0) / max(shape[:, 1].max(), 1e-6)
-        layer.data.foreach_set("value", np.tile(tall, shown).astype(np.float32))
-    yield 0.95, "Showing the plants"
-    mesh.update()
-    if image is None and blend <= 0.0:
-        material = _plant_material()
-    else:
-        material = _preview_material(preview.name, image, blend)
-    mesh.materials.append(material)
+    area["ship_grass_count"], area["ship_grass_shown"] = grown, shown
+    if vertices and shown:
+        fill_points(mesh, copies)
+        yield 0.8, "Showing the plants"
+        show_plant(preview, vertices, plant_image(plant), settings.root_blend)
     return grown
-
-
-def _preview_material(name, image, blend):
-    """The preview's own material: the picture cut out as in the game, times the paint, over the ground's colour."""
-    material = bpy.data.materials.get(name) or bpy.data.materials.new(name)
-    material.use_nodes = True
-    tree = material.node_tree
-    tree.nodes.clear()
-
-    def node(kind, x, y):
-        made = tree.nodes.new(kind)
-        made.location = (x, y)
-        return made
-
-    output, shader = node("ShaderNodeOutputMaterial", 560, 200), node("ShaderNodeBsdfPrincipled", 260, 200)
-    tree.links.new(shader.outputs[0], output.inputs["Surface"])
-    shader.inputs["Roughness"].default_value = 1.0
-    paint = node("ShaderNodeVertexColor", -920, -40)
-    paint.layer_name = "Color"
-    color = paint.outputs["Color"]
-    if image is not None:
-        picture = node("ShaderNodeTexImage", -1000, 300)
-        picture.image = image
-        tinted = node("ShaderNodeMix", -500, 200)
-        tinted.data_type, tinted.blend_type = "RGBA", "MULTIPLY"
-        tinted.inputs[0].default_value = 1.0
-        tree.links.new(picture.outputs["Color"], tinted.inputs[6])
-        tree.links.new(color, tinted.inputs[7])
-        color = tinted.outputs[2]
-        cut = node("ShaderNodeMath", -60, -120)
-        cut.operation = "GREATER_THAN"
-        cut.inputs[1].default_value = 0.5
-        tree.links.new(picture.outputs["Alpha"], cut.inputs[0])
-        tree.links.new(cut.outputs[0], shader.inputs["Alpha"])
-    if blend > 0.0:
-        ground = node("ShaderNodeVertexColor", -500, -60)
-        ground.layer_name = "Ground"
-        height = node("ShaderNodeAttribute", -700, -240)
-        height.attribute_name = "Height"
-        fade = node("ShaderNodeMapRange", -500, -240)
-        fade.interpolation_type = "SMOOTHSTEP"
-        fade.inputs["From Max"].default_value = blend
-        mixed = node("ShaderNodeMix", -60, 200)
-        mixed.data_type = "RGBA"
-        tree.links.new(height.outputs["Fac"], fade.inputs["Value"])
-        tree.links.new(fade.outputs[0], mixed.inputs[0])
-        tree.links.new(ground.outputs["Color"], mixed.inputs[6])
-        tree.links.new(color, mixed.inputs[7])
-        color = mixed.outputs[2]
-    tree.links.new(color, shader.inputs["Base Color"])
-    return material
 
 
 def _plant_material():
@@ -652,57 +552,87 @@ def _new_tuft(collection):
     return plant
 
 
-_waiting = set()
+# ---- Showing the plants again after a setting changed ----
+# This happens in the background, a step at a time and without a loading bar: the panel stays as it is and every click
+# goes through, so the sliders can be used all the while.
+
+REST = 0.4  # seconds a slider has to stand still first
+BETWEEN_STEPS = 0.01  # seconds, in which Blender handles what the user does
+
+_changed_at = {}  # area name: when one of its settings last changed; until its plants are shown again
+_rebuilds = {}  # area name: the steps at work on it
 
 
 def _settings_changed(settings, _context):
-    """Rebuilds the preview once a slider has stopped moving, not at every step of a drag."""
     area = settings.id_data
     if not is_area(area) or area.mode != "OBJECT":
         return
     name = area.name
-    if name not in _waiting:
-        _waiting.add(name)
-        bpy.app.timers.register(lambda: _rebuild(name), first_interval=0.3)
+    if name not in _changed_at:
+        bpy.app.timers.register(lambda: _rebuild(name), first_interval=REST)
     _changed_at[name] = time.monotonic()
 
 
-_changed_at = {}
-
-
 def _rebuild(name):
-    still = 0.3 - (time.monotonic() - _changed_at.get(name, 0.0))
-    if still > 0.01:
-        return still
-    _waiting.discard(name)
+    """A timer: does the next step, and returns the seconds until it wants to be called again (None: done)."""
+    if name not in _changed_at:
+        return None
+    rest = REST - (time.monotonic() - _changed_at[name])
+    if rest > 0.0:
+        _stop_rebuild(name)  # what it was building is out of date
+        return rest
+    if busy():
+        _stop_rebuild(name)
+        return REST  # an operator with a loading bar is at work
     area = bpy.data.objects.get(name)
     if not is_area(area) or area.mode != "OBJECT":
+        _stop_rebuild(name)
+        del _changed_at[name]
         return None
-    for window in bpy.context.window_manager.windows:
-        view = next((space for space in window.screen.areas if space.type == "VIEW_3D"), None)
-        region = next((part for part in view.regions if part.type == "WINDOW"), None) if view else None
-        if region is not None:
-            with bpy.context.temp_override(window=window, area=view, region=region):
-                if bpy.ops.ship_scene_modder.grass_rebuild("INVOKE_DEFAULT", area=name) == {"CANCELLED"}:
-                    _waiting.add(name)
-                    return 0.3  # something else is at work
-            return None
-    update_preview(area)
-    return None
+    if name not in _rebuilds:
+        _rebuilds[name] = preview_steps(area)
+    try:
+        next(_rebuilds[name])
+        return BETWEEN_STEPS
+    except (StopIteration, ReferenceError):  # finished, or something it works on was deleted
+        _rebuilds.pop(name, None)
+        del _changed_at[name]
+        redraw_views()
+        return None
+    except Exception:
+        _rebuilds.pop(name, None)
+        del _changed_at[name]
+        raise
 
 
-class SHIP_SCENEMODDER_OT_grass_rebuild(Stepped, Operator):
-    bl_idname = "ship_scene_modder.grass_rebuild"
-    bl_label = "Show the Plants Again"
-    bl_options = {"INTERNAL"}
+def _stop_rebuild(name):
+    steps = _rebuilds.pop(name, None)
+    if steps is not None:
+        try:
+            steps.close()
+        except ReferenceError:
+            pass
 
-    area: StringProperty(options={"HIDDEN", "SKIP_SAVE"})
 
-    def steps(self, _context):
-        area = bpy.data.objects.get(self.area)
-        if is_area(area):
-            yield from preview_steps(area)
-        return {"FINISHED"}
+@bpy.app.handlers.persistent
+def _before_undo(*_args):
+    """Undo replaces everything in the file, so nothing may be half done; the timer starts again afterwards."""
+    for name in list(_rebuilds):
+        _stop_rebuild(name)
+
+
+@bpy.app.handlers.persistent
+def _before_load(*_args):
+    """Another file: its timers go too."""
+    _before_undo()
+    _changed_at.clear()
+
+
+_HANDLERS = (
+    (bpy.app.handlers.undo_pre, _before_undo),
+    (bpy.app.handlers.redo_pre, _before_undo),
+    (bpy.app.handlers.load_pre, _before_load),
+)
 
 
 class SHIP_SCENEMODDER_PG_GrassSound(PropertyGroup):
@@ -718,7 +648,7 @@ def _only_mesh(obj):
 def _can_be_plant(_settings, obj):
     if obj.type != "MESH":
         return obj.type == "EMPTY" and _only_mesh(obj) is not None and _can_be_plant(_settings, _only_mesh(obj))
-    return not is_area(obj) and not obj.get("ship_grass_preview") and "ship_actor" not in obj
+    return not is_area(obj) and not obj.get("ship_grass_preview") and not obj.get(SHAPE) and "ship_actor" not in obj
 
 
 def _plant_picked(settings, context):
@@ -760,7 +690,7 @@ class SHIP_SCENEMODDER_PG_Grass(PropertyGroup):
         ),
     )
     density: FloatProperty(
-        name="Density", default=8.0, min=0.1, soft_max=40.0, max=200.0, update=_settings_changed,
+        name="Density", default=8.0, min=0.1, soft_max=200.0, max=400.0, update=_settings_changed,
         description="Plants on one square metre where the paint is strongest",
     )
     size_min: FloatProperty(
@@ -790,6 +720,11 @@ class SHIP_SCENEMODDER_PG_Grass(PropertyGroup):
         description="How much the wind will move these plants (the game doesn't use it yet)",
     )
     seed: IntProperty(name="Arrangement", default=0, min=0, update=_settings_changed)
+    shown: FloatProperty(
+        name="Plants Shown", default=1.0, min=0.01, max=1.0, subtype="FACTOR", update=_settings_changed,
+        description="How many of the plants Blender shows. Turn it down if Blender gets slow. The game always gets all "
+        "of them",
+    )
     brushes: CollectionProperty(type=SHIP_SCENEMODDER_PG_GrassSound)
     rustles: CollectionProperty(type=SHIP_SCENEMODDER_PG_GrassSound)
 
@@ -942,8 +877,8 @@ def _paint_on(context, area, layer):
         area.vertex_groups.active = area.vertex_groups[HEIGHT_GROUP if layer == "HEIGHT" else PAINT_GROUP]
         bpy.ops.object.mode_set(mode="WEIGHT_PAINT")
         _show_ground(context)
-    # Without their picture, the plants would be plain cards in front of the colour.
-    hidden = layer == "COLOUR" and plant_image(area.ship_grass.plant) is not None
+    # Blender doesn't show the painted colour on the plants meanwhile, so they would only be in front of it.
+    hidden = layer == "COLOUR"
     for child in area.children:
         if child.get("ship_grass_preview"):
             child.hide_set(hidden)
@@ -1267,7 +1202,7 @@ def draw_grass(layout, context):
     """The panel's grass box."""
     box = layout.box()
     box.label(text="Painted Grass", icon="OUTLINER_OB_CURVES")
-    draw_loading(box, "ship_scene_modder.grass_paint", "ship_scene_modder.grass_rebuild")
+    draw_loading(box, "ship_scene_modder.grass_paint")
     area = grass_area(context)
     if area is None:
         column = box.column(align=True)
@@ -1329,9 +1264,10 @@ def draw_grass(layout, context):
         column.operator("ship_scene_modder.grass_sounds_add", icon="ADD").kind = kind
     count = int(area.get("ship_grass_count", 0))
     shown = int(area.get("ship_grass_shown", count))
+    # Always two lines: the panel must not move while a slider is dragged.
     box.label(text=f"{count:,} plants in the game")
-    if shown < count:
-        box.label(text=f"{shown:,} shown in Blender")
+    box.prop(settings, "shown")
+    box.label(text=f"{shown:,} shown in Blender" if shown < count else "All shown in Blender")
 
 
 _shortcuts = []
@@ -1341,6 +1277,8 @@ def register_properties():
     bpy.utils.register_class(SHIP_SCENEMODDER_PG_GrassSound)
     bpy.utils.register_class(SHIP_SCENEMODDER_PG_Grass)
     bpy.types.Object.ship_grass = PointerProperty(type=SHIP_SCENEMODDER_PG_Grass)
+    for handlers, function in _HANDLERS:
+        handlers.append(function)
     keys = bpy.context.window_manager.keyconfigs.addon
     if keys is not None:  # it can be, without a window
         # Blender has nothing on X here, and it swaps the two colours in its other paint modes.
@@ -1349,6 +1287,10 @@ def register_properties():
 
 
 def unregister_properties():
+    _before_load()
+    for handlers, function in _HANDLERS:
+        if function in handlers:
+            handlers.remove(function)
     _banner.hide()
     for keymap, item in _shortcuts:
         keymap.keymap_items.remove(item)
@@ -1363,7 +1305,6 @@ CLASSES = (
     SHIP_SCENEMODDER_OT_grass_area,
     SHIP_SCENEMODDER_OT_grass_paint,
     SHIP_SCENEMODDER_OT_grass_switch,
-    SHIP_SCENEMODDER_OT_grass_rebuild,
     SHIP_SCENEMODDER_OT_grass_fill,
     SHIP_SCENEMODDER_OT_grass_sounds_add,
     SHIP_SCENEMODDER_OT_grass_sounds_remove,
