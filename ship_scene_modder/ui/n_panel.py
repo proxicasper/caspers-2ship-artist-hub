@@ -6,7 +6,7 @@ import bpy
 from bpy.types import Panel, UIList
 
 from ..core.col_codec import MAX_VERTICES
-from ..operators.loading import draw_loading
+from ..operators.loading import busy, draw_any_loading, draw_loading
 from ..operators.op_export_scene import collision_vertex_count
 from ..operators.op_expression import expression_material
 from ..operators.op_import_scene import import_progress
@@ -187,6 +187,7 @@ class VIEW3D_PT_ship_scene_modder(Panel):
     def draw(self, context):
         layout = self.layout
         settings = context.scene.ship_scene_modder
+        draw_any_loading(layout)
 
         project_box = layout.box()
         project = project_folder()
@@ -420,12 +421,14 @@ class VIEW3D_PT_ship_scene_modder(Panel):
             except (RuntimeError, ValueError):
                 exports.label(text="Collision collection not ready", icon="INFO")
 
-        exports.operator(
-            "ship_scene_modder.export_scene",
-            text="Export Mod (.o2r)",
-            icon="PACKAGE",
-        )
-        draw_loading(exports, "ship_scene_modder.export_scene")
+        if busy("ship_scene_modder.export_scene"):
+            draw_loading(exports, "ship_scene_modder.export_scene")  # in the button's place
+        else:
+            exports.operator(
+                "ship_scene_modder.export_scene",
+                text="Export Mod (.o2r)",
+                icon="PACKAGE",
+            )
 
         ready = full_scene and bpy.data.collections.get(f"{settings.scene_name.strip()}_Collision")
         if ready or is_collision(context.active_object):
@@ -433,6 +436,7 @@ class VIEW3D_PT_ship_scene_modder(Panel):
             collision.label(text="Collision", icon="MOD_PHYSICS")
             if ready:
                 collision.operator("ship_scene_modder.match_collision", icon="SNAP_FACE")
+                draw_loading(collision, "ship_scene_modder.match_collision")
                 _draw_wrapped_text(
                     collision,
                     context,

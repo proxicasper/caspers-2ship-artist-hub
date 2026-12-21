@@ -282,8 +282,7 @@ class SHIP_SCENEMODDER_OT_export_scene(Stepped, Operator):
         if export_collision and export_visual and bpy.data.collections.get(f"{scene}_Collision"):
             from .op_collision import match_for_export  # it needs this module first
 
-            yield 0.0, "Comparing the collision with your scene", True
-            report_lines.extend(match_for_export(context))
+            report_lines.extend((yield from match_for_export(context, 0.0, 0.05)))
         yield 0.05, "Opening the game archive", True
         try:
             with open_o2r(base_path) as archive:

@@ -17,6 +17,7 @@ from ..core.o2r import open_o2r
 from ..core.water import mostly_other
 from ..paths import game_archive
 from ..properties import is_full_scene
+from .loading import Stepped, finish, part
 from .op_export_scene import collision_vertex_count
 from .op_water import _game_water, _read_collision, _scene_triangles, _to_blender, _to_game
 
@@ -118,6 +119,10 @@ class _Matcher:
         self.outdated = self.matched = False
 
     def run(self, context):
+        return finish(self.steps(context))
+
+    def steps(self, context):
+        """Yields ``(fraction done, what comes next, True)`` for the loading bar; returns what ``run`` does."""
         settings = context.scene.ship_scene_modder
         scene = settings.scene_name.strip()
         folder = settings.asset_scope or "scenes/nonmq"
@@ -131,6 +136,7 @@ class _Matcher:
         if path is None or not path.is_file():
             self.report({"ERROR"}, "Choose the game's mm.o2r first")
             return {"CANCELLED"}
+        yield 0.0, "Reading the game's scene and collision", True
         try:
             with open_o2r(path) as archive:
                 header = _read_collision(archive, scene, folder)
@@ -149,20 +155,22 @@ class _Matcher:
         faces = np.array([face[:4] for face in game["faces"]], dtype=np.int64).reshape(-1, 4)
         corners = np.array([vertex.to_tuple() for vertex in header.vertices], dtype=np.float64).reshape(-1, 3)
         original = corners[np.array([poly.vertex_indices() for poly in header.polygons]).reshape(-1, 3)]
+        yield 0.25, "Reading your scene", True
         now, owners = _scene_triangles(visual)
         water = {int(material) for material in materials[found]} - mostly_other(materials, found)
 
         works = [bmesh.new() for _obj in objects]
         try:
-            return self._match(
+            return (yield from self._match(
                 context, scene, objects, works, header, original,
                 (places[faces[:, :3]], faces[:, 3], _to_game(now), owners), water,
-            )
+            ))
         finally:
             for work in works:
                 work.free()
 
     def _match(self, context, scene, objects, works, header, original, drawn, water):
+        yield 0.35, "Getting the collision ready", True
         before = set()
         rows = []  # (object number, face), what the last match added first
         for number, (obj, work) in enumerate(zip(objects, works)):
@@ -188,6 +196,7 @@ class _Matcher:
         special = np.array([
             _special(objects[number], face.material_index, header.surface_types) for number, face in rows
         ])
+        yield 0.5, "Matching the collision to your scene", True
         match = match_collision(
             *drawn, original, places[earlier:], polygons[earlier:], places[:earlier], special, water,
         )
@@ -202,6 +211,7 @@ class _Matcher:
             ):
                 return {"CANCELLED"}
 
+        yield 0.9, "Putting in the new faces", True
         # What the new faces take over, read before anything goes: the object, its material slot and the flags.
         given = [
             (number, face.material_index, face[_layers(works[number])[0]])
@@ -267,7 +277,7 @@ class _Matcher:
         return {"FINISHED"}
 
 
-class SHIP_SCENEMODDER_OT_match_collision(Operator):
+class SHIP_SCENEMODDER_OT_match_collision(Stepped, Operator):
     bl_idname = "ship_scene_modder.match_collision"
     bl_label = "Match Collision to Mesh"
     bl_description = (
@@ -280,16 +290,17 @@ class SHIP_SCENEMODDER_OT_match_collision(Operator):
     def poll(cls, context):
         return is_full_scene(context.scene.ship_scene_modder)
 
-    def execute(self, context):
-        return _Matcher(self.report).run(context)
+    def steps(self, context):
+        return (yield from _Matcher(self.report).steps(context))
 
 
-def match_for_export(context):
-    """Report lines. Collision from before the scene was last reshaped is fitted to it again: Link would sink into the
-    new ground, and rocks and plants would stand under it."""
+def match_for_export(context, start=0.0, end=1.0):
+    """Steps for the loading bar, from ``start`` to ``end``; returns report lines. Collision from before the scene was
+    last reshaped is fitted to it again: Link would sink into the new ground, and rocks and plants would stand under
+    it."""
     said = []
     matcher = _Matcher(lambda kind, text: said.append((kind, text)), exporting=True)
-    matcher.run(context)
+    yield from part(matcher.steps(context), start, end)
     if matcher.matched:
         return [f"WARNING: {text}" for kind, text in said if "WARNING" in kind] or [
             "The collision was matched to the scene again: you had reshaped it since"

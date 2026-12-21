@@ -14,6 +14,17 @@ def draw_loading(layout, *operators):
         layout.progress(factor=_now["factor"], type="BAR", text=_now["label"])
 
 
+def busy(*operators):
+    """True while one of these operators (their bl_idname) is at work; with none given, while any is."""
+    return bool(_now) and (not operators or _now["operator"] in operators)
+
+
+def draw_any_loading(layout):
+    """The bar of whatever is at work, wherever the panel is scrolled to."""
+    if _now:
+        layout.progress(factor=_now["factor"], type="BAR", text=_now["label"])
+
+
 def finish(steps):
     """Run steps to the end at once; what they return."""
     while True:
