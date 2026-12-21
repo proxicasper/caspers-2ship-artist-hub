@@ -2131,7 +2131,7 @@ class PaintedGrassTests(unittest.TestCase):
         self.assertEqual(len(data), 12 + 40 + 8 + 4 + 3 * 24 + 4 + 4 + 76)
         self.assertEqual(
             struct.unpack_from("<4sII7f3I8sI", data),
-            (b"GRAS", 7, 1, 1.0, 0.5, 5.0, 0.5, 1.5, 0.25, 0.75, 7, 2, 1, bytes(range(8)), 3),
+            (b"GRAS", 8, 1, 1.0, 0.5, 5.0, 0.5, 1.5, 0.25, 0.75, 7, 2, 1, bytes(range(8)), 3),
         )
         self.assertEqual(struct.unpack_from("<3f4B2f", data, 64), (0, 0, 0, 1, 2, 3, 0, 0.25, 0.5))
         self.assertEqual(
@@ -2143,11 +2143,11 @@ class PaintedGrassTests(unittest.TestCase):
             "vertices": [((0, 0, 0), (1, 2, 3, 0), (0.25, 0.5))] * 6, "density": 5.0, "size": (0.5, 1.5),
             "field": paint_field(self.GROUND, [[1.0] * 3]),
         }
-        far = {"vertices": plant["vertices"][:3], "distance": 1500.0}
+        far = {"vertices": plant["vertices"][:3], "distance": 1500.0, "density": 0.5}
         same = pack_grass([{**plant, "far": {**far, "texture": "same"}}])
-        self.assertEqual(struct.unpack_from("<IfI", same, 12 + 40 + 4 + 6 * 24), (2, 1500.0, 3))
+        self.assertEqual(struct.unpack_from("<IffI", same, 12 + 40 + 4 + 6 * 24), (2, 1500.0, 0.5, 3))
         own = pack_grass([{**plant, "far": {**far, "texture": (1, 1, bytes(4))}}])
-        self.assertEqual(struct.unpack_from("<If2I4sI", own, 12 + 40 + 4 + 6 * 24), (1, 1500.0, 1, 1, bytes(4), 3))
+        self.assertEqual(struct.unpack_from("<Iff2I4sI", own, 12 + 40 + 4 + 6 * 24), (1, 1500.0, 0.5, 1, 1, bytes(4), 3))
 
     def test_ground_shown_with_a_second_picture(self):
         import struct

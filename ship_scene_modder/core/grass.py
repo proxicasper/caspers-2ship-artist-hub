@@ -13,8 +13,8 @@ little-endian:
       u32 width, u32 height of its picture (0, 0: none), then its pixels: u8 RGBA, top row first
       u32 vertex count (three per triangle); each: f32 position[3], u8 colour[4] (RGB, sway weight), f32 uv[2]
       u32 far plant: the simpler shape drawn far away (0: none, 1: it has its own picture or none, 2: it shows the
-        same picture). If there is one: f32 how far away that starts, for 1 its picture as above, then its vertices
-        as above
+        same picture). If there is one: f32 how far away that starts, f32 how many plants are left there (0..1),
+        for 1 its picture as above, then its vertices as above
       u32 triangle count of the painted ground; each: u32 id (its random numbers come from it), then three corners:
         f32 position[3]
         u8 tint[3] (what the plant's colour is multiplied with: 64 = 1, 255 is about 4)
@@ -32,7 +32,7 @@ import struct
 import numpy as np
 
 MAGIC = b"GRAS"
-VERSION = 7
+VERSION = 8
 TINT_ONE = 64
 SOUNDS_MAGIC = b"GSND"
 SOUNDS_VERSION = 2
@@ -200,7 +200,7 @@ def pack_grass(plants) -> bytes:
             data += struct.pack("<I", 0)
         else:
             same = far["texture"] == "same"
-            data += struct.pack("<If", 2 if same else 1, far["distance"])
+            data += struct.pack("<Iff", 2 if same else 1, far["distance"], far.get("density", 1.0))
             data += (b"" if same else _pack_picture(far["texture"])) + _pack_vertices(far["vertices"])
         data += struct.pack("<I", len(field)) + field.tobytes()
     return bytes(data)

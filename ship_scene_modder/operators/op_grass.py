@@ -128,6 +128,50 @@ def _pixels(image):
     return np.frombuffer(data, dtype=np.uint8).reshape(height, width, 4)
 
 
+def _alpha_source(plant, image):
+    """``(picture, 'Alpha' or 'Color')`` when the material showing ``image`` takes its see-through parts from
+    another picture plugged into Alpha, else None."""
+    for slot in plant.material_slots:
+        material = slot.material
+        if material_image(material) != image:
+            continue
+        shader = next((node for node in material.node_tree.nodes if node.type == "BSDF_PRINCIPLED"), None)
+        pending, seen = [shader.inputs["Alpha"]] if shader is not None else [], set()
+        while pending:
+            for link in pending.pop(0).links:
+                node = link.from_node
+                if node.type == "TEX_IMAGE" and node.image is not None:
+                    return None if node.image == image else (node.image, link.from_socket.name)
+                if node.as_pointer() not in seen:
+                    seen.add(node.as_pointer())
+                    pending.extend(node.inputs)
+    return None
+
+
+def _with_alpha_picture(plant, image, pixels):
+    """The colour picture with the see-through parts of the picture plugged into Alpha, as Blender shows it."""
+    source = _alpha_source(plant, image)
+    if source is None:
+        return pixels
+    picture, socket = source
+    height, width = pixels.shape[:2]
+    if tuple(picture.size) != (width, height):
+        picture = picture.copy()
+        try:
+            picture.scale(width, height)
+            alpha = _pixels(picture)
+        finally:
+            bpy.data.images.remove(picture)
+    else:
+        alpha = _pixels(picture)
+    result = pixels.copy()
+    if socket == "Alpha":
+        result[:, :, 3] = alpha[:, :, 3]
+    else:  # its colour: light is solid, dark is see-through
+        result[:, :, 3] = np.clip(np.rint(alpha[:, :, :3].astype(np.float32) @ [0.299, 0.587, 0.114]), 0, 255)
+    return result
+
+
 def plant_texture(plant):
     """``(width, height, RGBA bytes)`` of the plant's picture for the game, or None."""
     images = plant_images(plant)
@@ -151,6 +195,7 @@ def plant_texture(plant):
             bpy.data.images.remove(smaller)
     else:
         pixels = _pixels(image)
+    pixels = _with_alpha_picture(plant, image, pixels)
     if not (pixels[:, :, 3] >= 128).any():
         raise ValueError(f"The image {image.name!r} of the grass plant is completely see-through.")
     return pixels.shape[1], pixels.shape[0], _bleed(pixels, _shown(plant, pixels)).tobytes()
@@ -664,19 +709,37 @@ class SHIP_SCENEMODDER_PG_GrassSound(PropertyGroup):
     sound: PointerProperty(type=bpy.types.Sound)
 
 
+def _only_mesh(obj):
+    """The one mesh inside a group (an empty, as imported models often come), else None."""
+    meshes = [child for child in obj.children_recursive if child.type == "MESH"]
+    return meshes[0] if len(meshes) == 1 else None
+
+
 def _can_be_plant(_settings, obj):
-    return obj.type == "MESH" and not is_area(obj) and not obj.get("ship_grass_preview")
+    if obj.type != "MESH":
+        return obj.type == "EMPTY" and _only_mesh(obj) is not None and _can_be_plant(_settings, _only_mesh(obj))
+    return not is_area(obj) and not obj.get("ship_grass_preview") and "ship_actor" not in obj
+
+
+def _plant_picked(settings, context):
+    """A group picked as the plant stands for the mesh inside it."""
+    for key in ("plant", "far_plant"):
+        obj = getattr(settings, key)
+        if obj is not None and obj.type != "MESH":
+            setattr(settings, key, _only_mesh(obj))
+            return
+    _settings_changed(settings, context)
 
 
 class SHIP_SCENEMODDER_PG_Grass(PropertyGroup):
     scene: StringProperty(options={"HIDDEN"})
     folder: StringProperty(options={"HIDDEN"})
     plant: PointerProperty(
-        name="Plant", type=bpy.types.Object, update=_settings_changed, poll=_can_be_plant,
+        name="Plant", type=bpy.types.Object, update=_plant_picked, poll=_can_be_plant,
         description="The mesh that grows here. Its vertex colours are its colours in the game",
     )
     far_plant: PointerProperty(
-        name="Far Plant", type=bpy.types.Object, poll=_can_be_plant,
+        name="Far Plant", type=bpy.types.Object, update=_plant_picked, poll=_can_be_plant,
         description=(
             "Optional: a simpler version of your plant, as big as the plant itself, with as few triangles as you can. "
             "The game shows it far away, and grass with a far plant reaches twice as far"
@@ -687,6 +750,13 @@ class SHIP_SCENEMODDER_PG_Grass(PropertyGroup):
         description=(
             "How far from the camera the far plant takes over, in Blender's units (Link is about half a unit tall). "
             "Closer by when there is a lot of grass in view"
+        ),
+    )
+    far_density: FloatProperty(
+        name="Far Density", default=1.0, min=0.05, max=1.0, subtype="FACTOR",
+        description=(
+            "How many of the plants are left where the far plant takes over: 1 all of them, 0.5 half. Lower it if the "
+            "grass looks too thick far away"
         ),
     )
     density: FloatProperty(
@@ -1140,7 +1210,7 @@ def _far_plant(settings):
     same = image is not None and image == plant_image(settings.plant) and len(plant_images(plant)) == 1
     return {
         "vertices": vertices, "texture": "same" if same else plant_texture(plant),
-        "distance": settings.far_from / GAME_SCALE,
+        "distance": settings.far_from / GAME_SCALE, "density": settings.far_density,
     }
 
 
@@ -1239,6 +1309,7 @@ def draw_grass(layout, context):
     box.prop(settings, "far_plant")
     if settings.far_plant is not None:
         box.prop(settings, "far_from")
+        box.prop(settings, "far_density")
     box.prop(settings, "density")
     sizes = box.row(align=True)
     sizes.prop(settings, "size_min")
