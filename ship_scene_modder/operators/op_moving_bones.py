@@ -347,7 +347,7 @@ def moving_bone_modifications(context, archive, scene, skeleton, armature, colle
         vertex_path = vertex_resource_path(path)
         result = rebuild_display_list(
             template, template_data, template_parse, triangles, vertex_path, vertex_header, None,
-            new_textures.sizes(),
+            new_textures.sizes(), new_texture_looks=new_textures.looks(),
         )
         modifications[path] = result.display_list
         modifications[vertex_path] = result.vertices

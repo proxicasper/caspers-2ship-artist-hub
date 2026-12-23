@@ -75,6 +75,18 @@ def has_meaningful_alpha(rgba_data: bytes) -> bool:
     return False
 
 
+# Alpha values counted as "in between": partly see-through, not just a stray value next to 0 or 255.
+SOFT_ALPHA_RANGE = range(16, 240)
+_SOFT_ALPHA_TABLE = bytes(1 if value in SOFT_ALPHA_RANGE else 0 for value in range(256))
+
+
+def has_soft_alpha(rgba_data: bytes) -> bool:
+    """Return whether RGBA pixels fade (some alpha between see-through and solid)."""
+    if len(rgba_data) % 4:
+        raise ValueError("RGBA pixel data length must be divisible by 4")
+    return 1 in rgba_data[3::4].translate(_SOFT_ALPHA_TABLE)
+
+
 def decode_rgba16(data: bytes, width: int, height: int, swap: bool = False) -> bytes:
     """Decode RGBA16 texture (type 2) - 5-5-5-1 format."""
     expected = width * height * 2

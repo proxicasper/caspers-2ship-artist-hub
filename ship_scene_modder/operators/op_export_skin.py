@@ -204,7 +204,7 @@ class SkinPartExport:
             after.append(_canonical(corners, triangle.material))
         return sorted(before) != sorted(after)
 
-    def modifications(self, archive, vertex_header, new_texture_sizes):
+    def modifications(self, archive, vertex_header, new_texture_sizes, new_texture_looks=None):
         """The rebuilt display list and limb resource."""
         data = archive.read_entry(self.display_list)
         if data is None:
@@ -219,6 +219,7 @@ class SkinPartExport:
             None,
             new_texture_sizes,
             vertex_segment=SKIN_VERTEX_SEGMENT,
+            new_texture_looks=new_texture_looks,
         )
         records = {}
         order = []

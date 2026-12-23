@@ -17,7 +17,7 @@ from mathutils import Matrix
 
 from ..core.f3d_parser import parse_scene
 from ..core.grass import (
-    MAX_TRIANGLES, SOUND_RATE, default_tuft, game_normals, pack_grass, pack_sounds,
+    MAX_TRIANGLES, SOUND_RATE, default_tuft, game_normals, pack_grass, pack_shared_grass, pack_sounds,
     paint_field, ready_sound,
     resource_path, scatter, sounds_path,
 )
@@ -338,13 +338,20 @@ def _ground_mixes(area):
     return scene_mixes(path, f"{area.ship_grass.folder or 'scenes/nonmq'}/{area.ship_grass.scene}")
 
 
-def light_like_ground(field, area):
-    """A copy of the area's field that takes the light as the game's own ground does there."""
+def _game_ground(scene, folder):
+    """The scene as the game has it (``parse_scene``), or None without the game's archive."""
     path = game_archive(bpy.context)
     if path is None or not path.is_file():
-        return field
+        return None
     with open_o2r(path) as archive:
-        ground = parse_scene(archive, area.ship_grass.scene, resource_folder=area.ship_grass.folder or "scenes/nonmq")
+        return parse_scene(archive, scene, resource_folder=folder or "scenes/nonmq")
+
+
+def light_like_ground(field, area):
+    """A copy of the area's field that takes the light as the game's own ground does there."""
+    ground = _game_ground(area.ship_grass.scene, area.ship_grass.folder)
+    if ground is None:
+        return field
     materials = ground["materials"]
     faces = [face[:3] for face in ground["faces"] if not materials[face[3]]["uses_vertex_colors"]]
     if not faces:
@@ -1188,8 +1195,16 @@ def grass_steps(scene):
         return {}, []
     if sum(len(plant["field"]) for plant in plants) > MAX_TRIANGLES:
         raise ValueError("There is too much painted ground in this scene. Paint fewer or smaller grass areas.")
-    changes = {resource_path(scene, folder): blob_resource(pack_grass(plants))}
     lines = [f"{total:,} plants (they need the Artist Hub build of 2S2H)"]
+    if bpy.context.scene.ship_grass_shared:
+        ground = _game_ground(scene, folder)
+        if ground is None:
+            raise ValueError("Sharing grass without the game's ground needs mm.o2r. Set it at the top of the panel.")
+        packed = pack_shared_grass(plants, ground)
+        lines.append("The grass has none of the game's ground in it")
+    else:
+        packed = pack_grass(plants)
+    changes = {resource_path(scene, folder): blob_resource(packed)}
     # Always written, so another mod's sounds never play on this grass.
     changes[sounds_path(scene, folder)] = blob_resource(pack_sounds(sounds))
     count = sum(len(kind) for plant in sounds for kind in plant)
@@ -1268,6 +1283,7 @@ def draw_grass(layout, context):
     box.label(text=f"{count:,} plants in the game")
     box.prop(settings, "shown")
     box.label(text=f"{shown:,} shown in Blender" if shown < count else "All shown in Blender")
+    box.prop(context.scene, "ship_grass_shared")
 
 
 _shortcuts = []
@@ -1277,6 +1293,13 @@ def register_properties():
     bpy.utils.register_class(SHIP_SCENEMODDER_PG_GrassSound)
     bpy.utils.register_class(SHIP_SCENEMODDER_PG_Grass)
     bpy.types.Object.ship_grass = PointerProperty(type=SHIP_SCENEMODDER_PG_Grass)
+    bpy.types.Scene.ship_grass_shared = BoolProperty(
+        name="Leave Out the Game's Ground", default=False,
+        description=(
+            "Export the grass without a copy of the game's ground, for sharing. The game lays it on the player's own "
+            "ground. Works where the ground hasn't been moved, and the ground's colour at the roots is the same everywhere"
+        ),
+    )
     for handlers, function in _HANDLERS:
         handlers.append(function)
     keys = bpy.context.window_manager.keyconfigs.addon
@@ -1297,6 +1320,7 @@ def unregister_properties():
     _shortcuts.clear()
     if hasattr(bpy.types.Object, "ship_grass"):
         del bpy.types.Object.ship_grass
+        del bpy.types.Scene.ship_grass_shared
         bpy.utils.unregister_class(SHIP_SCENEMODDER_PG_Grass)
         bpy.utils.unregister_class(SHIP_SCENEMODDER_PG_GrassSound)
 

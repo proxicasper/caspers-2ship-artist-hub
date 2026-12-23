@@ -42,6 +42,64 @@ NEW_MATERIAL_COMBINER = (
 )
 
 
+@dataclass(frozen=True)
+class MaterialLook:
+    """How a new material is drawn, besides its texture."""
+
+    cutout: bool = False  # texels under half alpha are left out: hair cards, leaves, lace
+    two_sided: bool = False  # back faces are drawn too, so a single card shows from behind
+    soft_edges: bool = False  # with cutout: a second, blended pass fades the edges softly
+
+
+PLAIN_LOOK = MaterialLook()
+
+# Character parts are drawn with the game's opaque setup (SETUPDL_25: G_RM_FOG_SHADE_A,
+# G_RM_AA_ZB_OPA_SURF2, back faces hidden). Each look changes a few of those bits for its
+# triangles and sets them back afterwards.
+CVG_X_ALPHA_BIT = 12  # coverage follows the texture's alpha: the engine's alpha test (cut-out)
+Z_UPD_BIT = 5  # the triangles write their depth
+BLEND_B2_SHIFT = 16  # second-cycle blender B input (2 bits)
+G_BL_A_MEM = 1  # opaque: B = the memory alpha
+G_BL_1MA = 0  # blended: B = 1 - the pixel's alpha
+G_CULL_BACK = 0x400  # geometry-mode bit that hides back faces (F3DEX2)
+
+
+def _set_other_mode_l(shift: int, length: int, value: int) -> bytes:
+    """G_SETOTHERMODE_L: set ``length`` render-mode bits from ``shift`` to ``value``."""
+    word0 = (0xE2 << 24) | ((32 - shift - length) << 8) | (length - 1)
+    return struct.pack("<II", word0, value << shift)
+
+
+def _geometry_mode(clear: int, set_bits: int) -> bytes:
+    """G_GEOMETRYMODE: clear, then set, geometry-mode bits."""
+    return struct.pack("<II", (0xD9 << 24) | (~clear & 0xFFFFFF), set_bits)
+
+
+CUTOUT_ON = _set_other_mode_l(CVG_X_ALPHA_BIT, 1, 1)
+CUTOUT_OFF = _set_other_mode_l(CVG_X_ALPHA_BIT, 1, 0)
+# Blended over what is already drawn, without writing depth, so the fade never hides anything.
+BLEND_ON = _set_other_mode_l(BLEND_B2_SHIFT, 2, G_BL_1MA) + _set_other_mode_l(Z_UPD_BIT, 1, 0)
+BLEND_OFF = _set_other_mode_l(BLEND_B2_SHIFT, 2, G_BL_A_MEM) + _set_other_mode_l(Z_UPD_BIT, 1, 1)
+BOTH_SIDES_ON = _geometry_mode(G_CULL_BACK, 0)
+BOTH_SIDES_OFF = _geometry_mode(0, G_CULL_BACK)
+
+
+def look_passes(look: MaterialLook) -> List[Tuple[bytes, bytes]]:
+    """Each time a new material's triangles are drawn: (commands before, commands after).
+
+    Soft edges take two passes, the way games draw hair: a cut-out pass draws
+    the solid middle with its depth, then a blended pass over it adds the fade
+    around the edges (on the middle it lands on the same colour, so it doesn't show).
+    """
+    sides_on, sides_off = (BOTH_SIDES_ON, BOTH_SIDES_OFF) if look.two_sided else (b"", b"")
+    if not look.cutout:
+        return [(sides_on, sides_off)]
+    passes = [(CUTOUT_ON + sides_on, CUTOUT_OFF + sides_off)]
+    if look.soft_edges:
+        passes.append((BLEND_ON + sides_on, BLEND_OFF + sides_off))
+    return passes
+
+
 def limb_matrix_ref(slot: int) -> int:
     """Segment-0x0D address of a flexible skeleton's limb matrix slot."""
     return (DYNAMIC_MATRIX_SEGMENT << 24) + slot * MATRIX_SIZE + 1
@@ -308,6 +366,7 @@ def rebuild_display_list(
     own_matrix: Optional[int],
     new_textures: Optional[Dict[str, Tuple[int, int]]] = None,
     vertex_segment: Optional[int] = None,
+    new_texture_looks: Optional[Dict[str, MaterialLook]] = None,
 ) -> RebuildResult:
     """Return the rebuilt list and its new vertex resource.
 
@@ -323,7 +382,9 @@ def rebuild_display_list(
     Triangles with a new material (``new_material_key``) are drawn at the end
     of the list with their texture from ``new_textures`` (path -> virtual
     width, height); the list's last texture, combiner and G_TEXTURE state are
-    loaded again afterwards so whatever is drawn next is unaffected.
+    loaded again afterwards so whatever is drawn next is unaffected. A new
+    material's ``new_texture_looks`` entry (default plain) can make it cut-out,
+    two-sided or soft-edged (``look_passes``).
     """
     sections = display_list_sections(data)
     by_offset = {}
@@ -483,7 +544,11 @@ def rebuild_display_list(
         for texture_path, section_triangles in new_sections.items():
             width, height = new_textures[texture_path]
             output.extend(_texture_load_commands(texture_path, width, height))
-            emit_section(section_triangles)
+            look = (new_texture_looks or {}).get(texture_path, PLAIN_LOOK)
+            for before, after in look_passes(look):
+                output.extend(before)
+                emit_section(section_triangles)
+                output.extend(after)
         output.extend(texture)
         if combiner is not None:
             output.extend(combiner)

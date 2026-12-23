@@ -29,6 +29,7 @@ from mathutils import Color, Matrix, Vector
 
 from ..core.character_writer import (
     Corner,
+    MaterialLook,
     Triangle,
     is_new_material,
     limb_matrix_ref,
@@ -50,7 +51,7 @@ from ..core.f3d_parser import parse_scene
 from ..core.material_map import output_node
 from .op_import_scene import SHARED_FOLDERS
 from ..core.skeleton_parser import limb_with_translation
-from ..core.tex_codec import encode_new_texture
+from ..core.tex_codec import encode_new_texture, has_meaningful_alpha, has_soft_alpha
 from ..core.uv_mapping import mode_key, uv_to_raw
 
 GAME_SCALE = 0.01
@@ -234,12 +235,29 @@ def _flat_color(material):
     return tuple(max(0, min(255, round(channel * 255))) for channel in color)
 
 
+def material_look(material, image):
+    """How a new material is drawn. A picture with see-through pixels makes it cut-out (hair cards,
+    leaves), with softly faded edges where its alpha fades; a cut-out material shows both sides unless
+    its Backface Culling box is ticked."""
+    from .op_paint import image_rgba
+
+    if image is None:
+        return MaterialLook()
+    rgba = image_rgba(image)[2]
+    if not has_meaningful_alpha(rgba):
+        return MaterialLook()
+    return MaterialLook(
+        cutout=True, two_sided=not material.use_backface_culling, soft_edges=has_soft_alpha(rgba)
+    )
+
+
 class NewTextures:
-    """Textures of new (non-game) materials: their image, or a plain colour."""
+    """Textures of new (non-game) materials: their image, or a plain colour, and their look."""
 
     def __init__(self, scene, folder=None):
         self.folder = folder or f"objects/{scene}"
         self.images = {}
+        self.material_looks = {}
 
     def add(self, material):
         image = material_image(material)
@@ -250,11 +268,16 @@ class NewTextures:
         if min(size) <= 0:
             raise ValueError(f"Image {image.name!r} of material {material.name!r} has no pixels; is its file missing?")
         path = new_texture_path(self.folder, material)
-        self.images[path] = (source, virtual_texture_size(*size))
+        if path not in self.images:
+            self.images[path] = (source, virtual_texture_size(*size))
+            self.material_looks[path] = material_look(material, image)
         return path, self.images[path][1]
 
     def sizes(self):
         return {path: size for path, (_source, size) in self.images.items()}
+
+    def looks(self):
+        return dict(self.material_looks)
 
     def resources(self, used):
         from .op_paint import image_rgba
@@ -615,6 +638,7 @@ def character_modifications(context, archive, scene, skeleton, collection_name):
             vertex_header,
             part.own_matrix,
             new_textures.sizes(),
+            new_texture_looks=new_textures.looks(),
         )
         used_textures.update(
             triangle.material[0] for triangle in triangles if is_new_material(triangle.material)
@@ -634,7 +658,7 @@ def character_modifications(context, archive, scene, skeleton, collection_name):
         if not skin_part.changed():
             continue
         skin_changes, skin_result = skin_part.modifications(
-            archive, vertex_header, new_textures.sizes()
+            archive, vertex_header, new_textures.sizes(), new_textures.looks()
         )
         modifications.update(skin_changes)
         used_textures.update(

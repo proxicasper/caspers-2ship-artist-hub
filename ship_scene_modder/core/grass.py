@@ -22,6 +22,14 @@ little-endian:
         u8 ground[3] (its RGB), u8 light (255: the ground is lit by the game, 0: its light is painted on)
         i8 normal[3] (the ground's, 127 = 1), u8 where (how thickly the plants grow)
 
+Version 9 holds no ground of the game's, so it can be shared (``pack_shared_grass``): it says where on the player's own
+copy of the ground each point is. After the plant count: u32 number of vertex files, then for each u32 length and its
+path. In each plant, instead of the painted ground:
+      u8 ground[3] (one colour for all of it), u8 unused
+      u32 point count; each: u16 vertex file, u16 vertex[3] (the game's triangle it is on), f32 share[2] (how much of
+        the second and the third corner), u32 light (1: the ground is lit by the game)
+      u32 triangle count; each: u32 id, then three corners: u32 point, u8 tint[3], u8 height, u8 where, u8 unused[3]
+
 A plant with a picture shows the picture times the tint, where the picture's alpha is at least half.
 """
 
@@ -33,6 +41,7 @@ import numpy as np
 
 MAGIC = b"GRAS"
 VERSION = 8
+SHARED_VERSION = 9
 TINT_ONE = 64
 SOUNDS_MAGIC = b"GSND"
 SOUNDS_VERSION = 2
@@ -45,6 +54,11 @@ CORNER = np.dtype([
     ("normal", "i1", 3), ("where", "u1"),
 ])
 TRIANGLE = np.dtype([("id", "<u4"), ("corners", CORNER, 3)])
+# The same in a shared grass file, on the game's ground instead of with its own.
+POINT = np.dtype([("file", "<u2"), ("vertices", "<u2", 3), ("share", "<f4", 2), ("light", "<u4")])
+SHARED_CORNER = np.dtype([("point", "<u4"), ("tint", "u1", 3), ("height", "u1"), ("where", "u1"), ("unused", "u1", 3)])
+SHARED_TRIANGLE = np.dtype([("id", "<u4"), ("corners", SHARED_CORNER, 3)])
+OFF_GROUND = 0.05  # game units a painted point may be from the game's ground and still count as on it
 
 
 def resource_path(scene: str, resource_folder: str = "scenes/nonmq") -> str:
@@ -190,19 +204,80 @@ def pack_grass(plants) -> bytes:
     plant's own) and ``distance``."""
     data = bytearray(MAGIC + struct.pack("<II", VERSION, len(plants)))
     for plant in plants:
-        field, far = plant["field"], plant.get("far")
-        data += struct.pack(
-            "<7fI", plant.get("sway", 1.0), plant.get("root_blend", 0.0), plant["density"], *plant["size"],
-            plant.get("variation", 0.0), plant.get("height_variation", 0.15), plant.get("seed", 0),
+        data += _pack_plant(plant) + struct.pack("<I", len(plant["field"])) + plant["field"].tobytes()
+    return bytes(data)
+
+
+def _pack_plant(plant) -> bytes:
+    """Everything about a plant except the ground it grows on."""
+    far = plant.get("far")
+    data = struct.pack(
+        "<7fI", plant.get("sway", 1.0), plant.get("root_blend", 0.0), plant["density"], *plant["size"],
+        plant.get("variation", 0.0), plant.get("height_variation", 0.15), plant.get("seed", 0),
+    )
+    data += _pack_picture(plant.get("texture")) + _pack_vertices(plant["vertices"])
+    if far is None:
+        return data + struct.pack("<I", 0)
+    same = far["texture"] == "same"
+    data += struct.pack("<Iff", 2 if same else 1, far["distance"], far.get("density", 1.0))
+    return data + (b"" if same else _pack_picture(far["texture"])) + _pack_vertices(far["vertices"])
+
+
+def ground_points(positions, scene):
+    """``POINT`` records: where each of ``positions`` is on the ground of the game's ``scene`` (``parse_scene``)."""
+    positions = np.asarray(positions, dtype=np.float64)
+    points, nearest = np.zeros(len(positions), dtype=POINT), np.full(len(positions), OFF_GROUND)
+    found = np.zeros(len(positions), dtype=bool)
+    starts = np.array([start for _path, start, _count in scene["vertex_files"]])
+    places = np.array([vertex[:3] for vertex in scene["vertices"]], dtype=np.float64)
+    order = np.argsort(positions[:, 0])
+    across = positions[order, 0]
+    for *corners, material in (face[:4] for face in scene["faces"]):
+        files = np.searchsorted(starts, corners, side="right") - 1
+        (ax, ay, az), (bx, by, bz), (cx, cy, cz) = places[corners]
+        area = (bx - ax) * (cz - az) - (bz - az) * (cx - ax)
+        if len(set(files)) > 1 or abs(area) < 1e-6:
+            continue  # its corners come from different files, or it's a wall
+        first, last = np.searchsorted(across, (min(ax, bx, cx) - 0.1, max(ax, bx, cx) + 0.1))
+        here = order[first:last]
+        x, z = positions[here, 0] - ax, positions[here, 2] - az
+        second = (x * (cz - az) - z * (cx - ax)) / area
+        third = ((bx - ax) * z - (bz - az) * x) / area
+        away = np.abs(ay + (by - ay) * second + (cy - ay) * third - positions[here, 1])
+        good = (second >= -1e-3) & (third >= -1e-3) & (second + third <= 1.001) & (away < nearest[here])
+        here = here[good]
+        points["file"][here] = files[0]
+        points["vertices"][here] = np.array(corners) - starts[files[0]]
+        points["share"][here] = np.stack((second[good], third[good]), axis=1)
+        points["light"][here] = not scene["materials"][material]["uses_vertex_colors"]
+        nearest[here], found[here] = away[good], True
+    if not found.all():
+        raise ValueError(
+            f"{np.count_nonzero(~found):,} painted points aren't on the game's own ground, so this grass can't be shared "
+            "without it. Paint on ground you haven't moved or added."
         )
-        data += _pack_picture(plant.get("texture")) + _pack_vertices(plant["vertices"])
-        if far is None:
-            data += struct.pack("<I", 0)
-        else:
-            same = far["texture"] == "same"
-            data += struct.pack("<Iff", 2 if same else 1, far["distance"], far.get("density", 1.0))
-            data += (b"" if same else _pack_picture(far["texture"])) + _pack_vertices(far["vertices"])
-        data += struct.pack("<I", len(field)) + field.tobytes()
+    return points
+
+
+def pack_shared_grass(plants, scene) -> bytes:
+    """``pack_grass`` without any of the game's ground: the game lays the paint on the player's own copy of it."""
+    paths = [path.encode("utf-8") for path, _start, _count in scene["vertex_files"]]
+    data = bytearray(MAGIC + struct.pack("<III", SHARED_VERSION, len(plants), len(paths)))
+    for path in paths:
+        data += struct.pack("<I", len(path)) + path
+    for plant in plants:
+        corners = plant["field"]["corners"]
+        positions, which = np.unique(corners["position"].reshape(-1, 3), axis=0, return_inverse=True)
+        points = ground_points(positions, scene)
+        shared = np.zeros(len(corners), dtype=SHARED_TRIANGLE)
+        shared["id"] = plant["field"]["id"]
+        shared["corners"]["point"] = which.reshape(-1, 3)
+        for name in ("tint", "height", "where"):
+            shared["corners"][name] = corners[name]
+        ground = _bytes(corners["ground"].reshape(-1, 3).mean(axis=0)) if len(corners) else np.zeros(3, np.uint8)
+        data += _pack_plant(plant) + ground.tobytes() + bytes(1)
+        data += struct.pack("<I", len(points)) + points.tobytes()
+        data += struct.pack("<I", len(shared)) + shared.tobytes()
     return bytes(data)
 
 
@@ -265,4 +340,4 @@ def default_tuft(blades=7, height=24.0, seed=3):
     return vertices
 
 
-__all__ = ["MAX_TRIANGLES", "default_tuft", "pack_grass", "paint_field", "resource_path", "scatter"]
+__all__ = ["MAX_TRIANGLES", "default_tuft", "pack_grass", "pack_shared_grass", "paint_field", "resource_path", "scatter"]

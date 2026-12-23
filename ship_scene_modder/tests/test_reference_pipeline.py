@@ -26,6 +26,7 @@ from ship_scene_modder.core import (
     replacement_scales,
     texture_resource_header,
     has_meaningful_alpha,
+    has_soft_alpha,
     open_o2r,
     parse_object_skeleton,
     parse_collision_header,
@@ -43,6 +44,7 @@ from ship_scene_modder.core.character_writer import (
     Corner,
     Triangle,
     display_list_sections,
+    MaterialLook,
     is_new_material,
     material_key,
     new_material_key,
@@ -1475,6 +1477,41 @@ class ReferencePipelineTests(unittest.TestCase):
         info = parse_texture_resource(archive[texture_path])
         self.assertEqual((info["h_byte_scale"], info["v_pixel_scale"]), (256 * 4 / (32 * 2), 128 / 16))
 
+    def test_character_writer_cuts_out_and_shows_both_sides_of_hair_cards(self):
+        root = next(name for name in self.archive if name.endswith("DL_000100"))
+        texture_path = root.rsplit("/", 1)[0] + "/shipTex_CARD"
+        triangles = original_triangles(self.parsed, root, None)
+        card = Triangle(triangles[0].corners, new_material_key(texture_path, triangles[0].material[3]))
+
+        def rebuilt(look):
+            return rebuild_display_list(
+                root, self.archive[root], self.parsed, triangles + [card], vertex_resource_path(root),
+                bytes(0x40), None, new_textures={texture_path: (32, 32)},
+                new_texture_looks={texture_path: look},
+            ).display_list
+
+        cut_on, cut_off = struct.pack("<II", 0xE2001300, 0x1000), struct.pack("<II", 0xE2001300, 0)
+        cull_off, cull_on = struct.pack("<II", 0xD9FFFBFF, 0), struct.pack("<II", 0xD9FFFFFF, 0x400)
+        blend_on = struct.pack("<II", 0xE2000E01, 0) + struct.pack("<II", 0xE2001A00, 0)
+        blend_off = struct.pack("<II", 0xE2000E01, 0x10000) + struct.pack("<II", 0xE2001A00, 0x20)
+        plain = rebuilt(MaterialLook())
+        for command in (cut_on, cut_off, cull_off, cull_on, blend_on, blend_off):
+            self.assertNotIn(command, plain)
+        hard = rebuilt(MaterialLook(cutout=True, two_sided=True))
+        # Turned on just before the card's triangles and back off right after them.
+        self.assertLess(hard.index(cut_on + cull_off), hard.index(cut_off + cull_on))
+        self.assertEqual(len(hard) - len(plain), 4 * 8)
+        self.assertNotIn(blend_on, hard)
+        soft = rebuilt(MaterialLook(cutout=True, two_sided=True, soft_edges=True))
+        # The blended pass draws the card again after the cut-out pass, then puts the opaque mode back.
+        self.assertLess(soft.index(cut_off + cull_on), soft.index(blend_on + cull_off))
+        self.assertLess(soft.index(blend_on + cull_off), soft.index(blend_off + cull_on))
+        self.assertGreater(len(soft) - len(hard), len(hard) - len(plain))
+
+    def test_soft_alpha_is_told_from_hard_alpha(self):
+        self.assertFalse(has_soft_alpha(bytes((9, 9, 9, 0, 9, 9, 9, 255))))
+        self.assertTrue(has_soft_alpha(bytes((9, 9, 9, 0, 9, 9, 9, 128))))
+
     def test_normal_animation_decodes_static_and_animated_values(self):
         # Two limbs: indices point at a static value (< limit) or a per-frame run.
         values = [0, 100, 0, 0x4000, 10, 20, 30]  # static: 0..3; animated run starts at 4
@@ -2148,6 +2185,38 @@ class PaintedGrassTests(unittest.TestCase):
         self.assertEqual(struct.unpack_from("<IffI", same, 12 + 40 + 4 + 6 * 24), (2, 1500.0, 0.5, 3))
         own = pack_grass([{**plant, "far": {**far, "texture": (1, 1, bytes(4))}}])
         self.assertEqual(struct.unpack_from("<Iff2I4sI", own, 12 + 40 + 4 + 6 * 24), (1, 1500.0, 0.5, 1, 1, bytes(4), 3))
+
+    def test_shared_grass_has_none_of_the_games_ground(self):
+        import numpy as np
+        from ..core.grass import POINT, SHARED_TRIANGLE, pack_shared_grass, paint_field
+
+        path = "scenes/nonmq/Z2_TEST/Vtx_000010"
+        scene = {
+            "vertex_files": [["scenes/nonmq/Z2_TEST/Vtx_000000", 0, 1], [path, 1, 3]],
+            "vertices": [[7, 7, 7], [0, 0, 0], [0, 100, 1000], [1000, 0, 0]],
+            "faces": [[1, 2, 3, 0]], "materials": [{"uses_vertex_colors": False}],
+        }
+        painted = np.array([[[100.0, 20.0, 200.0], [100.0, 30.0, 300.0], [250.0, 20.0, 200.0]]])
+        plant = {
+            "vertices": [((0, 0, 0), (1, 2, 3, 0), (0.0, 0.0))] * 3, "density": 5.0, "size": (0.5, 1.5),
+            "field": paint_field(painted, [[1.0, 0.5, 1.0]], ground=(1.0, 0.0, 0.0)),
+        }
+        data = pack_shared_grass([plant], scene)
+        self.assertIn(path.encode(), data)
+        self.assertNotIn(np.float32(painted[0, 0]).tobytes(), data)
+        triangle = np.frombuffer(data, SHARED_TRIANGLE, 1, len(data) - SHARED_TRIANGLE.itemsize)[0]
+        points = np.frombuffer(data, POINT, 3, len(data) - SHARED_TRIANGLE.itemsize - 4 - 3 * POINT.itemsize)
+        ground = np.array(scene["vertices"][1:], dtype=float)
+        for corner, expected in zip(triangle["corners"], painted[0]):
+            point = points[corner["point"]]
+            self.assertEqual((point["file"], point["light"]), (1, 1))
+            first, second, third = ground[point["vertices"]]
+            again = first + (second - first) * point["share"][0] + (third - first) * point["share"][1]
+            np.testing.assert_allclose(again, expected, atol=1e-3)
+        self.assertEqual(list(triangle["corners"]["where"]), [255, 128, 255])
+        plant["field"] = paint_field(painted + (0.0, 5.0, 0.0), [[1.0] * 3])
+        with self.assertRaisesRegex(ValueError, "3 painted points aren't on the game's own ground"):
+            pack_shared_grass([plant], scene)
 
     def test_ground_shown_with_a_second_picture(self):
         import struct

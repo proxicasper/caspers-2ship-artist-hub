@@ -8,23 +8,20 @@ but the order can change. Ideas and help are welcome; see [CONTRIBUTING.md](CONT
 1. **Testing on Windows, macOS and Blender 4.2**, including normal maps, materials and effects on DirectX 11 and Metal, and
    confirming the scene export path in the game. A Mac is the one thing this project doesn't have, so
    [help from Mac owners](CONTRIBUTING.md#do-you-have-a-mac) is especially welcome.
-2. **Painted grass and photo mode on Windows and macOS:** both work with OpenGL on Linux; DirectX 11 and Metal come next.
-3. **Better water:** water that gets darker with depth, with moving ripples, sky reflections and sun glints, then foam along
-   the shore. An optional effect in the Artist Hub build, starting with the sea, lakes and ponds; rivers, waterfalls and
-   wakes behind Link come after.
-4. **Smoother play:** finding the last small stutters. The Problem Log now counts every late picture.
-5. **Live reload for models and collision:** export a changed model or its collision and see it in the running game after a
+2. **Lights:** place lamps, coloured lights and glowing windows in a room from Blender.
+3. **Particles:** your own fireflies, dust, falling leaves, sparks and magic effects, made with simple sliders.
+4. **Painted grass, better water and photo mode on Windows and macOS:** they work with OpenGL on Linux; DirectX 11 and
+   Metal come next.
+5. **Smoother play:** finding the last small stutters. The Problem Log now counts every late picture.
+6. **Live reload for models and collision:** export a changed model or its collision and see it in the running game after a
    quick reload of the area, instead of restarting. Textures, painted grass and water already update this way. After that:
    doing it when you save in Blender, without exporting by hand.
-6. **Audio:** replace the game's audio files with your own: sound effects like footsteps and sword swings, voices, ambience
+7. **Audio:** replace the game's audio files with your own: sound effects like footsteps and sword swings, voices, ambience
    and music. Listen to the originals, pick the one to replace, and export it like any other mod.
-7. **Artist views:** see the game as wireframe, normals, lighting only or collision, to find out why something looks
-   the way it does.
 8. **Budget meter:** how many triangles and textures your model uses next to the original, in plain words.
-9. **Lights:** place lamps, coloured lights and glowing windows in a room from Blender.
-10. **Set dressing:** place props around a scene and reuse them, instead of modelling everything into the level.
-11. **Particles:** your own fireflies, dust, falling leaves, sparks and magic effects, made with simple sliders.
-12. **Game feel:** sliders for Link's speed, roll, gravity and turning, and optional screen shake and hit pause.
+9. **Set dressing:** fill a scene with props you can reuse. Model one barrel, put a dozen around Clock Town, and repaint
+   them all at once, instead of building each one into the level.
+10. **Game feel:** sliders for Link's speed, roll, gravity and turning, and optional screen shake and hit pause.
 
 ## Later
 
@@ -33,9 +30,9 @@ but the order can change. Ideas and help are welcome; see [CONTRIBUTING.md](CONT
 - Camera angles: editing the cameras in cutscenes and the fixed views in rooms, as cameras in Blender.
 - HUD pictures of any shape: fit a picture with other proportions instead of squashing or stretching it.
 - "Curve" skeletons (the treasure-chest light beam and the Song of Time warp effect), and new moving bones on Epona.
-- Collision water boxes.
+- Where Link swims (collision water boxes); the water you see can already be reshaped.
 - Viewport overlays for collision surface types.
-- Lowest priority for now: a jumping animation, and a modern jump button.
+- Lowest priority for now: a jumping animation.
 
 ## Done
 
@@ -75,8 +72,8 @@ but the order can change. Ideas and help are welcome; see [CONTRIBUTING.md](CONT
 - Optional effects in the engine: bloom, ambient occlusion, haze, colour grading, cel shading, a modern sky and godlight
   (real shadows, and beams of sunlight past trees and buildings), each with its own in-game switch. Checked on Linux; DirectX 11 and Metal are waiting for testers.
 - A HUD page in the engine's Artist Hub menu: the HUD, pause screen and dialogue show the buttons of the controller you're
-  using (Xbox, PlayStation, Nintendo or keyboard) and follow your own mapping, with your own pictures if you like; modern
-  hearts; and quick item switching without opening the pause menu. Checked on Linux; waiting for testers.
+  using (Xbox, PlayStation, Nintendo or keyboard) and follow your own mapping, with your own pictures if you like;
+  and quick item switching without opening the pause menu. Checked on Linux; waiting for testers.
 - The HUD folder: every picture on the HUD and the pause screen as a file you can paint over, with each pause page as one
   whole picture.
 - A searchable list in the Export box that shows what your edits replace.
@@ -85,5 +82,25 @@ but the order can change. Ideas and help are welcome; see [CONTRIBUTING.md](CONT
   colour, and the Artist Hub build draws them in the game, hundreds of thousands if you like. They sway in the wind and
   bend as Link walks through, with your own sounds for both. Give them a simpler plant for far away to see them across a
   whole field, and show where the game's own plants and trees stand while you paint. OpenGL only for now.
-- Photo mode: pause the game and fly the camera with Blender's controls. With focal length, depth of field and an album;
-  pictures are saved at your screen's full resolution. OpenGL only for now.
+- Painted grass on Romani Ranch, included in the game build with its own sounds. Your own grass for the ranch replaces it.
+- Photo mode: pause the game and fly the camera with Blender's controls, or let the world move while you film. With focal
+  length, depth of field, a spinning camera, video recording and an album; pictures are saved at your screen's full
+  resolution. OpenGL only for now.
+- Better water: seas, lakes and ponds that get darker with depth, with ripples, reflections, sun glints, waves and foam
+  along the shore, waterfalls, mist, and Woodfall's poison. OpenGL only for now.
+- Water shapes: draw where that water goes in Blender, for example after reshaping a beach.
+- Artist views: play with the world as wireframe, normals or lighting only, and with collision drawn over it, to find out
+  why something looks the way it does.
+- Live reload: export a mod again and its textures, painted grass and water change in the running game.
+- Collision that follows the scenery: Match Collision fits where Link can walk to the scenery you've changed.
+- Game objects: see where the game puts its plants, rocks and people in a scene, and move them.
+- Hair cards: hair, leaves and lace with soft, faded edges.
+- Mirror Pose: copy one side of a pose onto the other, on one frame or all of them.
+- Modern controls: a controller layout with its own jump, item and mask buttons, a HUD that moves to match, and a
+  controller picture in the menu that shows what each button does.
+- Smoother movement: Link keeps running after a roll or a landing, and has a swim dash you can animate yourself.
+- A new page for saving and loading, a pause menu with a blurred background, and sharp titles beside HD texture packs.
+- A clearer game menu that fits any window and text size, with a resizable sidebar, colour-blind friendly colours and a
+  Reduce Motion switch.
+- Realistic footsteps, where no two steps sound quite the same, and Hide Enemies, for looking around in peace.
+- A step-by-step guide to making each kind of mod, with the limits of each: [INSTRUCTIONS.md](INSTRUCTIONS.md).
