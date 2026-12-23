@@ -13,8 +13,9 @@ but the order can change. Ideas and help are welcome; see [CONTRIBUTING.md](CONT
    the shore. An optional effect in the Artist Hub build, starting with the sea, lakes and ponds; rivers, waterfalls and
    wakes behind Link come after.
 4. **Smoother play:** finding the last small stutters. The Problem Log now counts every late picture.
-5. **Live reload:** save in Blender and see the change in the running game a moment later, without exporting by hand and
-   restarting.
+5. **Live reload for models and collision:** export a changed model or its collision and see it in the running game after a
+   quick reload of the area, instead of restarting. Textures, painted grass and water already update this way. After that:
+   doing it when you save in Blender, without exporting by hand.
 6. **Audio:** replace the game's audio files with your own: sound effects like footsteps and sword swings, voices, ambience
    and music. Listen to the originals, pick the one to replace, and export it like any other mod.
 7. **Artist views:** see the game as wireframe, normals, lighting only or collision, to find out why something looks

@@ -295,22 +295,57 @@ Good to know:
 After importing a character, the **Animation** box lists the game's animations for it: hundreds for Link (idle,
 running, sword attacks, items, cutscenes), and each character's own animations for other characters. Click
 **Load Animation...**, type to search (for example `wait`, `run` or `kiru` for sword swings) and press **Space** to
-play. It plays at 20 frames per second, the game's speed. The round-arrow button puts the character back in its
+play. It plays at 30 frames per second, the speed the game plays most animations at. The round-arrow button puts the character back in its
 T-pose; the animation is kept, so you can load it again from Blender's action list.
 
 To change an animation, edit its keyframes like any Blender animation and export with **Animations** ticked.
 
 - **Each animation replaces one of the game's.** Under the animation, **Replaces:** shows which one; it starts as
   the one you loaded. Click it to pick another, for example to animate something from scratch and have it replace
-  Link's idle. The game only plays animations it already knows, so you can't add new ones.
+  Link's idle. The game only plays animations it already knows, so you can't add new ones (but see *Unused
+  animations* below).
 - **Rotate bones; only the root bone moves.** The game stores a turn for every bone but a position only for the
-  root, so moving or scaling any other bone is left out (the export tells you).
+  root, so moving or scaling any other bone is left out (the export tells you). The root is the first bone in the
+  list, at the hips: every other bone hangs from it, so moving or turning it carries the whole body. To lean, crouch
+  or bob, move or turn the root; to reach or bend, rotate the bones along the way. For a pose that looks moved, such as
+  a hand pushed forward, rotate the shoulder and elbow until it gets there.
+- **Key everything you change.** The export reads the pose on every frame of the animation, so a change you haven't
+  keyframed (select the bones and press **I**) jumps back to the keyed pose when you export.
+- **Raise / Lower...** lifts or drops the whole character on every frame by the amount you type or drag, for example
+  when a swimming animation sits too low in the water.
+- **Mirror Pose...** copies one side's pose onto the other (left arm onto right arm, and so on), on this frame or on
+  every frame. Bones down the middle stay as they are. If you mirror the wrong way, undo first: after one mirror both
+  sides match, so mirroring back changes nothing.
+- **Easing.** Blender eases between keyframes by default. To change how a move starts or stops, open the **Graph
+  Editor** (or the Dope Sheet), select the keys and press **T** for interpolation, or **Ctrl+E** for the easing. When the
+  game switches to your animation it blends into your first frame over just a few frames, so a first pose that's very
+  different from what came before snaps quickly. Start close to the pose it comes from (the idle or swim pose, for
+  example) and make the big move a few frames in.
+- **Sounds come from the game, not the animation.** An animation file holds only the bone turns and the root's
+  position. Footsteps, swooshes and voices are played by the game's code on certain frames, so they stay at those frame
+  numbers if you change the timing.
+- **The game can change the speed.** Some animations are sped up or slowed down by the game while it plays them, such
+  as swimming, which plays faster the faster Link swims.
 - **Animations can be longer or shorter.** Be aware that the game sometimes times things to a frame number (a sword
   hit, a footstep sound, grabbing a ledge), so those can land early or late.
 - **Link's animations are shared** by every form that uses them, so editing one changes it for all of them.
 - Only animations you changed are written. Eye and mouth changes during an animation keep their timing.
 - The right idle depends on what Link is doing: `link_normal_wait_free` plays with the sword on his back,
   `link_normal_wait` with it drawn.
+
+#### Unused animations
+
+About 60 of Link's animations are never played by the game: most are leftovers from *Ocarina of Time*, such as the
+`link_magic_*` spell animations and the `clink_demo_*` cutscene poses. Replacing one changes nothing in the standard
+game, so they're free slots for new moves the Artist Hub build is coded to play:
+
+- **Swim dash** (with **Modern Controls**, human Link, press the jump button while swimming): plays
+  `link_magic_kaze1`. The build comes with a dash; replace `link_magic_kaze1` to make your own. Without one, Link uses
+  his usual swimming stroke, faster.
+
+The animation plays once from start to end, so the dash lasts as long as your animation. Presses during a dash are
+ignored; he can dash again as soon as it ends. The game moves Link forward
+and plays the sound; the animation only needs the swimming motion.
 
 Your mesh edits are always exported from the T-pose, so you can animate, edit and export in any order. Extreme
 poses can sink slightly into the floor in Blender, because the game handles height a little differently.
@@ -357,7 +392,8 @@ Good to know:
 
 What's planned is in the [roadmap](ROADMAP.md).
 
-- Removing bones, and adding brand-new animations (you can replace existing ones).
+- Removing bones, and adding brand-new animations (you can replace existing ones, and new moves in the Artist Hub
+  build use unused ones).
 - New moving bones on Epona (her body is a skin mesh the game draws with its own code). Editing her mesh, weights and
   animations works.
 - The two "curve" skeletons (the treasure-chest light beam and the Song of Time warp effect); they're marked

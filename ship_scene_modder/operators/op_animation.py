@@ -13,7 +13,7 @@ game's animations, never add a new one.
 import dataclasses
 
 import bpy
-from bpy.props import EnumProperty
+from bpy.props import EnumProperty, FloatProperty
 from bpy.types import Operator
 from mathutils import Matrix, Vector
 
@@ -37,7 +37,9 @@ from ..paths import game_archive
 from .op_export_character import check_skeleton_lock, game_parents
 from .op_moving_bones import MovingBones, animation_extra, blob_resource
 
-GAME_FPS = 20
+# The game moves an animation 1.5 frames each game frame (20 a second) at normal speed, so most play at 30 a
+# second. A few are played slower in the game's code; those look slower in the game than here.
+GAME_FPS = 30
 _COORDINATES = Matrix(((1.0, 0.0, 0.0), (0.0, 0.0, -1.0), (0.0, 1.0, 0.0)))
 _SCALE = 0.01
 
@@ -259,7 +261,7 @@ class SHIP_SCENEMODDER_OT_load_animation(Operator):
         scene.render.fps_base = 1.0
         self.report(
             {"INFO"},
-            f"Loaded {label}: {len(animation.frames)} frames at {GAME_FPS} fps (the game's speed). "
+            f"Loaded {label}: {len(animation.frames)} frames at {GAME_FPS} fps (the game's usual speed). "
             "Press Space to play. Edit it and export to replace it in the game"
             + (f". {', '.join(replaced)} no longer replaces it" if replaced else ""),
         )
@@ -479,8 +481,61 @@ def animation_modifications(context, archive, skeleton):
     return modifications, written + report
 
 
+class SHIP_SCENEMODDER_OT_raise_animation(Operator):
+    bl_idname = "ship_scene_modder.raise_animation"
+    bl_label = "Raise / Lower Animation"
+    bl_description = (
+        "Moves the character up or down on every frame of the animation at once "
+        "(it moves the root bone, the one bone whose position the game keeps)"
+    )
+    bl_options = {"REGISTER", "UNDO"}
+
+    amount: FloatProperty(
+        name="Up",
+        description="How far to move it up. Use a minus number to move it down",
+        default=0.05,
+        soft_min=-20.0,  # how far dragging goes; any number can be typed
+        soft_max=20.0,
+        step=10,
+        subtype="DISTANCE",
+    )
+
+    @classmethod
+    def poll(cls, context):
+        armature = character_armature(context)
+        return (
+            armature is not None
+            and "ship_bone_names" in armature
+            and armature.animation_data is not None
+            and armature.animation_data.action is not None
+        )
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_props_dialog(self)
+
+    def execute(self, context):
+        armature = character_armature(context)
+        root = armature.pose.bones[armature["ship_bone_names"][0]]
+        action = armature.animation_data.action
+        # From up in the scene to up in the armature, which may itself be turned.
+        lift = armature.matrix_world.to_3x3().inverted() @ Vector((0.0, 0.0, self.amount))
+        scene = context.scene
+        saved_frame = scene.frame_current
+        start, end = (int(round(value)) for value in action.frame_range)
+        for frame in range(start, end + 1):
+            scene.frame_set(frame)
+            moved = root.matrix.copy()
+            moved.translation += lift
+            root.matrix = moved
+            root.keyframe_insert("location", frame=frame, group=root.name)
+        scene.frame_set(saved_frame)
+        self.report({"INFO"}, f"Moved the animation {self.amount * 100:+.0f} cm on frames {start}-{end}")
+        return {"FINISHED"}
+
+
 CLASSES = (
     SHIP_SCENEMODDER_OT_load_animation,
+    SHIP_SCENEMODDER_OT_raise_animation,
     SHIP_SCENEMODDER_OT_clear_animation,
     SHIP_SCENEMODDER_OT_animation_target,
 )

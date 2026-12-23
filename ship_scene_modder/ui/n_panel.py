@@ -348,6 +348,11 @@ class VIEW3D_PT_ship_scene_modder(Panel):
                     text=target.rsplit("/", 1)[-1] if target else "Choose...",
                     icon="FILE_REFRESH",
                 )
+                row = motion.row(align=True)
+                row.operator(
+                    "ship_scene_modder.raise_animation", text="Raise / Lower...", icon="SORT_DESC"
+                )
+                row.operator("ship_scene_modder.mirror_pose", text="Mirror Pose...", icon="MOD_MIRROR")
                 _draw_wrapped_text(
                     motion,
                     context,
