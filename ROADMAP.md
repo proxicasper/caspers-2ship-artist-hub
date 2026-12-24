@@ -81,13 +81,13 @@ but the order can change. Ideas and help are welcome; see [CONTRIBUTING.md](CONT
 - Painted grass: paint where your own grass, flowers or other small plants grow in Blender, how tall they are and their
   colour, and the Artist Hub build draws them in the game, hundreds of thousands if you like. They sway in the wind and
   bend as Link walks through, with your own sounds for both. Give them a simpler plant for far away to see them across a
-  whole field, and show where the game's own plants and trees stand while you paint. OpenGL only for now.
+  whole field, and show where the game's own plants and trees stand while you paint.
 - Painted grass on Romani Ranch, included in the game build with its own sounds. Your own grass for the ranch replaces it.
 - Photo mode: pause the game and fly the camera with Blender's controls, or let the world move while you film. With focal
   length, depth of field, a spinning camera, video recording and an album; pictures are saved at your screen's full
-  resolution. OpenGL only for now.
+  resolution.
 - Better water: seas, lakes and ponds that get darker with depth, with ripples, reflections, sun glints, waves and foam
-  along the shore, waterfalls, mist, and Woodfall's poison. OpenGL only for now.
+  along the shore, waterfalls, mist, and Woodfall's poison.
 - Water shapes: draw where that water goes in Blender, for example after reshaping a beach.
 - Artist views: play with the world as wireframe, normals or lighting only, and with collision drawn over it, to find out
   why something looks the way it does.
