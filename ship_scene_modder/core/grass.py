@@ -34,7 +34,6 @@ A plant with a picture shows the picture times the tint, where the picture's alp
 """
 
 import math
-import random
 import struct
 
 import numpy as np
@@ -312,32 +311,4 @@ def pack_sounds(plants) -> bytes:
     return bytes(data)
 
 
-def default_tuft(blades=7, height=24.0, seed=3):
-    """A simple tuft of pointed blades: ``[(position, rgba 0..1)]``, three per triangle, +Y up."""
-    chance = random.Random(seed)
-    root, middle, tip = (0.10, 0.22, 0.05), (0.24, 0.44, 0.10), (0.55, 0.70, 0.24)
-    vertices = []
-    for index in range(blades):
-        around = (index + chance.random() * 0.6) / blades * math.tau
-        out = (math.cos(around), math.sin(around))
-        side = (-out[1], out[0])
-        tall = height * (0.65 + 0.35 * chance.random())
-        start, lean, width = 2.5 * chance.random(), tall * (0.2 + 0.3 * chance.random()), 1.5
-
-        def point(forward, up, across):
-            return (out[0] * forward + side[0] * across, up, out[1] * forward + side[1] * across)
-
-        low = point(start, 0.0, -width), point(start, 0.0, width)
-        half = start + lean * 0.35
-        mid = point(half, tall * 0.55, -width * 0.75), point(half, tall * 0.55, width * 0.75)
-        end = point(start + lean, tall, 0.0)
-        for corner, color, sway in (
-            (low[0], root, 0.0), (low[1], root, 0.0), (mid[1], middle, 0.45),
-            (low[0], root, 0.0), (mid[1], middle, 0.45), (mid[0], middle, 0.45),
-            (mid[0], middle, 0.45), (mid[1], middle, 0.45), (end, tip, 1.0),
-        ):
-            vertices.append((corner, color + (sway,)))
-    return vertices
-
-
-__all__ = ["MAX_TRIANGLES", "default_tuft", "pack_grass", "pack_shared_grass", "paint_field", "resource_path", "scatter"]
+__all__ = ["MAX_TRIANGLES", "pack_grass", "pack_shared_grass", "paint_field", "resource_path", "scatter"]

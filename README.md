@@ -159,7 +159,7 @@ The first start after an update shows a loading bar for a few seconds while your
 Things the Artist Hub adds to the menu have a red **NEW** badge until you've opened them.
 
 Effects are off until you turn them on. The painted grass on Romani Ranch shows from the start; you can switch it off on
-the **Environment** page. Painted grass, better water and photo mode work with OpenGL only for now.
+the **Environment** page.
 
 **Installing it:**
 
@@ -198,6 +198,16 @@ Fonts in the game build:
   and Google, SIL Open Font License 1.1.
 - **[Press Start 2P](https://github.com/google/fonts/tree/main/ofl/pressstart2p)** (overlay text) by the Press Start 2P
   Project Authors, SIL Open Font License 1.1.
+
+Controller drawings (button pictures and the controls page), in the game build. All of them were changed: only the
+outlines are left, filled white.
+
+- **PlayStation 4 and 5:** "Dualshock 4" and "Duality" by Simone Sciacovelli, Creative Commons, from
+  [SVG Find](https://www.svgfind.com/page/licensing). The changed drawings stay under the same licence.
+- **PlayStation 3, Switch Pro Controller and Joy-Cons:** from [SVG Find](https://www.svgfind.com/page/licensing).
+- **Xbox and Nintendo 64:** from [SVG Repo](https://www.svgrepo.com/page/licensing/), SVG Repo License.
+- **Generic controller:** by OpenClipart-Vectors, from
+  [Pixabay](https://pixabay.com/vectors/controller-pad-video-game-1294077/), Pixabay Content License.
 
 Painted grass on Romani Ranch, in the game build:
 

@@ -467,7 +467,7 @@ mesh, which is quicker if you only need a part.
 ### 6.3 Water
 
 Turn on **Better Water** in **Artist Hub → Environment** for seas, lakes and ponds that get darker with depth, with ripples,
-reflections, sun glints and foam. It needs the Artist Hub build with OpenGL, and MSAA off.
+reflections, sun glints and foam. It needs the Artist Hub build, and MSAA off.
 
 To decide where that water goes, for example after reshaping a beach:
 
@@ -500,13 +500,13 @@ Move a marker (**G**) and export to move that thing in the game. **Put Selected 
 ## 7. Painted grass
 
 Paint fields of your own grass, flowers or other small plants onto the ground. The Artist Hub build draws them, with
-wind, and they bend as Link walks through. OpenGL only for now.
+wind, and they bend as Link walks through.
 
 ### 7.1 Making a field
 
 1. Model one plant as its own object. Keep it simple: it's drawn many thousands of times.
 2. Select the ground, or some of its faces in Edit Mode, and click **New Grass Area** in the **Painted Grass** box.
-3. Choose your model as the **Plant**.
+3. Choose your model as the **Plant**. No plant comes with the extension, and an area without one exports no grass.
 4. Paint each layer. Press **X** to switch between Where and Height while painting.
    - **Where:** red is thick, blue is none.
    - **Height:** red is the largest, blue is the smallest.

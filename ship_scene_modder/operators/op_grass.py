@@ -17,7 +17,7 @@ from mathutils import Matrix
 
 from ..core.f3d_parser import parse_scene
 from ..core.grass import (
-    MAX_TRIANGLES, SOUND_RATE, default_tuft, game_normals, pack_grass, pack_shared_grass, pack_sounds,
+    MAX_TRIANGLES, SOUND_RATE, game_normals, pack_grass, pack_shared_grass, pack_sounds,
     paint_field, ready_sound,
     resource_path, scatter, sounds_path,
 )
@@ -528,35 +528,10 @@ def _fill_preview(area, preview, mesh):
     return grown
 
 
-def _plant_material():
-    material = bpy.data.materials.get("Grass")
-    if material is None:
-        material = bpy.data.materials.new("Grass")
-        material.use_nodes = True
-        shader = next(node for node in material.node_tree.nodes if node.type == "BSDF_PRINCIPLED")
-        shader.inputs["Roughness"].default_value = 1.0
-        color = material.node_tree.nodes.new("ShaderNodeVertexColor")
-        color.layer_name = "Color"
-        color.location = (-220, 200)
-        material.node_tree.links.new(color.outputs["Color"], shader.inputs["Base Color"])
-    return material
-
-
-def _new_tuft(collection):
-    """The plant a new area starts with: an ordinary mesh, free to edit or replace."""
-    corners = default_tuft()
-    mesh = bpy.data.meshes.new("Grass Tuft")
-    mesh.from_pydata(
-        [(p[0] * GAME_SCALE, -p[2] * GAME_SCALE, p[1] * GAME_SCALE) for p, _color in corners],
-        [], [(i, i + 1, i + 2) for i in range(0, len(corners), 3)],
-    )
-    colors = mesh.color_attributes.new("Color", "BYTE_COLOR", "POINT")
-    for item, (_position, color) in zip(colors.data, corners):
-        item.color_srgb = (*color[:3], 1.0)
-    mesh.materials.append(_plant_material())
-    plant = bpy.data.objects.new("Grass Tuft", mesh)
-    collection.objects.link(plant)
-    return plant
+def _earlier_plant():
+    """The plant of another area, so a new one starts with the same; None when there is none yet."""
+    areas = sorted((obj for obj in bpy.context.scene.objects if is_area(obj)), key=lambda obj: obj.name)
+    return next((area.ship_grass.plant for area in reversed(areas) if area.ship_grass.plant is not None), None)
 
 
 # ---- Showing the plants again after a setting changed ----
@@ -795,19 +770,15 @@ class SHIP_SCENEMODDER_OT_grass_area(Operator):
         if collection is None:
             collection = bpy.data.collections.new(name)
             context.scene.collection.children.link(collection)
+        plant = _earlier_plant()
         area = bpy.data.objects.new(f"{scene}_GrassArea", mesh)
         area.location.z = LIFT
         area.hide_render = True
         collection.objects.link(area)
         area.vertex_groups.new(name=PAINT_GROUP)
         area.ship_grass.scene = scene
-        area.ship_grass.folder = settings.asset_scope or "scenes/nonmq"
-        plant = next((obj for obj in collection.objects if obj.name.startswith("Grass Tuft")), None)
-        if plant is None:
-            plant = _new_tuft(collection)
-            center = sum((vertex.co for vertex in mesh.vertices), mesh.vertices[0].co * 0) / len(mesh.vertices)
-            plant.location = (center.x, center.y, max(vertex.co.z for vertex in mesh.vertices) + 1.0)
         area.ship_grass.plant = plant
+        area.ship_grass.folder = settings.asset_scope or "scenes/nonmq"
         for obj in context.selected_objects:
             obj.select_set(False)
         area.select_set(True)
@@ -1256,6 +1227,8 @@ def draw_grass(layout, context):
         row.operator("ship_scene_modder.grass_paint", text=label, icon="BRUSH_DATA").layer = key
     settings = area.ship_grass
     box.prop(settings, "plant")
+    if settings.plant is None:
+        box.label(text="Choose the plant you made", icon="INFO")
     box.prop(settings, "far_plant")
     if settings.far_plant is not None:
         box.prop(settings, "far_from")
