@@ -22,6 +22,7 @@ docs/instructions-for-mm-project
 .claudeignore
 dist/
 previews/
+my-mods/
 
 # Local font copies (the fonts ship with the engine build, not this extension)
 fonts/
