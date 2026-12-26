@@ -21,6 +21,7 @@ docs/instructions-for-mm-project
 *.code-workspace
 .claudeignore
 dist/
+previews/
 
 # Local font copies (the fonts ship with the engine build, not this extension)
 fonts/

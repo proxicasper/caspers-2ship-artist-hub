@@ -32,7 +32,6 @@ but the order can change. Ideas and help are welcome; see [CONTRIBUTING.md](CONT
 - "Curve" skeletons (the treasure-chest light beam and the Song of Time warp effect), and new moving bones on Epona.
 - Where Link swims (collision water boxes); the water you see can already be reshaped.
 - Viewport overlays for collision surface types.
-- Lowest priority for now: a jumping animation.
 
 ## Done
 

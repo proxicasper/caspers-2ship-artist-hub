@@ -56,6 +56,16 @@ problem there if you'd rather not use GitHub.
 The same game and the same models, with the optional effects of the
 [Artist Hub build](#8-the-artist-hub-build-of-2s2h) turned on. All of it happens live, in the game.
 
+**Painted grass that sways in the wind and bends as Link runs through it.**
+
+<img src="docs/images/painted-grass.webp" alt="Link stands in tall grass on Romani Ranch, then runs off through it as it sways in the wind" width="800">
+
+| | |
+|---|---|
+| <img src="docs/images/water.webp" alt="Link swims in a clear blue-green sea while the waves on it change" width="400"><br>Better water, with waves you can adjust | <img src="docs/images/swim-dash.webp" alt="Link dashes through the water, seen from above" width="400"><br>Swim dash |
+| <img src="docs/images/photo-mode.webp" alt="The camera circles Link in the grass, with the distance out of focus" width="400"><br>Photo mode, with depth of field and video recording | <img src="docs/images/colour-mixer.webp" alt="Sliders in the menu turn the grass bright green, then orange" width="400"><br>Colour mixer |
+| <img src="docs/images/artist-views.webp" alt="The same field with lighting only, then surface directions as colours, then wireframe" width="400"><br>Artist views: lighting only, normals and wireframe | |
+
 **Shadows follow the sun through the day.**
 
 | Romani Ranch | Clock Town |
@@ -69,16 +79,6 @@ The same game and the same models, with the optional effects of the
 | <img src="docs/images/beach-morning.jpg" alt="Zora Cape in the morning, seen from the shade of a cave" width="400"><br>Zora Cape, morning | <img src="docs/images/beach-evening.jpg" alt="Zora Cape at sunset, with the sun beside a cliff and Link's long shadow on the sand" width="400"><br>Zora Cape, sunset |
 | <img src="docs/images/ranch-evening.jpg" alt="Romani Ranch in the evening, with sunlight coming through the gate" width="400"><br>Romani Ranch, evening | <img src="docs/images/beach-night.jpg" alt="Zora Cape at night, in blue moonlight under the stars" width="400"><br>Zora Cape, night |
 | <img src="docs/images/clock-town-gate.jpg" alt="The sun straight ahead through the Clock Town gate" width="400"><br>Clock Town gate, afternoon | <img src="docs/images/mountain-village.jpg" alt="Mountain Village: a cabin and snowy trees with blue shadows on the snow" width="400"><br>Mountain Village, afternoon |
-
-<details>
-<summary><b>The Artist Hub menu</b></summary>
-
-| | |
-|---|---|
-| <img src="docs/images/menu-effects.jpg" alt="The Artist Hub menu, effects page" width="400"><br>Effects | <img src="docs/images/menu-colour.jpg" alt="The Artist Hub menu, colour page" width="400"><br>Colour |
-| <img src="docs/images/menu-title-cards.jpg" alt="The Artist Hub menu, title card fonts" width="400"><br>Title cards | |
-
-</details>
 
 ---
 
