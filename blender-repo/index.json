@@ -7,7 +7,7 @@
       "id": "ship_scene_modder",
       "name": "Casper's 2Ship Artist Hub",
       "tagline": "Edit 2Ship2Harkinian scenes, characters and collision",
-      "version": "0.3.0",
+      "version": "0.3.1",
       "type": "add-on",
       "maintainer": "proxicasper",
       "license": [
@@ -23,9 +23,9 @@
         "Paint",
         "Animation"
       ],
-      "archive_url": "https://github.com/proxicasper/caspers-2ship-artist-hub/releases/download/v0.3.0/ship_scene_modder-0.3.0.zip",
-      "archive_size": 229992,
-      "archive_hash": "sha256:f09f3b706c4c4e4ee0202cd54076febcc21ca5c192b231a1bac8086cac41134f"
+      "archive_url": "https://github.com/proxicasper/caspers-2ship-artist-hub/releases/download/v0.3.1/ship_scene_modder-0.3.1.zip",
+      "archive_size": 229995,
+      "archive_hash": "sha256:f546929d55ce393f9caaf159e01755f9bd25efc666dc81fed6c965a969f84495"
     }
   ]
 }
