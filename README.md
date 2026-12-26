@@ -113,6 +113,26 @@ The [instructions](INSTRUCTIONS.md) explain how to make each of these, step by s
    next to `mm.o2r`; if it isn't found, choose it there too.
 4. In the 3D Viewport, press **N** and open the **2Ship Artist Hub** tab.
 
+### Let Blender tell you about new versions
+
+Optional. Blender can check for new versions of the extension and update it for you, so you don't have to download the
+`.zip` by hand each time:
+
+1. If you installed it from a `.zip` before, uninstall that copy first, or you'll have it twice. Your projects aren't
+   touched, but you'll set **Game archive (mm.o2r)** once more afterwards.
+2. In **Edit → Preferences → Get Extensions**, open **Repositories** at the top right, press **+** and choose
+   **Add Remote Repository…**.
+3. Paste this address, tick **Check for Updates on Startup**, and press **Create**:
+
+   ```
+   https://raw.githubusercontent.com/proxicasper/caspers-2ship-artist-hub/main/blender-repo/index.json
+   ```
+
+4. If Blender asks, choose **Allow Online Access**.
+5. Search for **Casper's 2Ship Artist Hub** in Get Extensions and press **Install**.
+
+When a new version is out, an **Update** button appears beside it there.
+
 ## 6. Do I need to patch my game?
 
 **No.** Scene, collision and character mods use the same resource format as any other 2S2H mod and work with a normal
